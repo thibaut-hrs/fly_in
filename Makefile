@@ -5,7 +5,7 @@ install:
 	$(UV) sync
 
 run:
-	$(UV) run python
+	$(UV) run python $(PROJECT)
 
 lint:
 	$(UV) run flake8 --exclude=.venv/ .

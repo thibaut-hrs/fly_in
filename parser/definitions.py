@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from ..models import ZoneType
+from models import ZoneType
 
 
 @dataclass
