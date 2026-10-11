@@ -89,7 +89,7 @@ class Network:
         self.start_zone: Zone = start_zone
         self.end_zone: Zone = end_zone
 
-        self.adjacency: dict[str, list[Connection]]
+        self.adjacency: dict[str, list[Connection]] = {}
         for key in self.zones.keys():
             self.adjacency[key] = []
         for connection in self.connections.values():
@@ -152,3 +152,30 @@ class Network:
 
     def has_connection(self, connection_name: str) -> bool:
         return connection_name in self.connections
+
+    def print_network(self) -> None:
+        print("    NETWORK    \n")
+
+        print("Zones:")
+        for zone in self.zones.values():
+            print(
+                f"    Name: {zone.name} (x={zone.x}, y={zone.y}), "
+                f"type: {zone.zone_type}, color: {zone.color}, "
+                f"max_drones: {zone.max_drones}"
+            )
+        print("")
+
+        print("Connections:")
+        for connection in self.connections.values():
+            print(
+                f"    Name: {connection.name}, "
+                f"max_drones: {connection.max_link_capacity}"
+            )
+        print("")
+
+        print("Adjacancy:")
+        for name, connections in self.adjacency.items():
+            print(f"    {name} connections: ", end="")
+            for connection in connections:
+                print(f"{connection.name}, ", end="")
+            print("")

@@ -1,12 +1,13 @@
-from parser import ConfigParser, ZoneDefinition
+from parser import ConfigParser
+from models import Network
 from exceptions import ConfigError
 
 
 if __name__ == "__main__":
-    hub_str = "hub: delta 10 10 [color=green zone=blocked max_drones=9]"
     parser = ConfigParser()
     try:
-        hub: ZoneDefinition = parser._parse_hub(hub_str, 5)
-        print(hub)
+        parsed_config = parser.parse("maps/easy/02_simple_fork.txt")
+        network: Network = parser.build_network(parsed_config)
+        network.print_network()
     except ConfigError as e:
         print(f"error: {e}")
