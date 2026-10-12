@@ -32,7 +32,8 @@ class ConfigParser:
                 elif line.startswith("nb_drones:"):
                     if section != ParserSection.HEADER:
                         raise ConfigError(
-                            f"line {line_number}: bad positionning for nb_drones line"
+                            f"line {line_number}: bad positionning "
+                            "for nb_drones line"
                         )
                     if nb_drones is not None:
                         raise ConfigError(
@@ -47,12 +48,12 @@ class ConfigParser:
                         )
                     if section == ParserSection.CONNECTIONS:
                         raise ConfigError(
-                            f"line {line_number}: bad positionning for start_hub line"
+                            f"line {line_number}: bad positionning for "
+                            "start_hub line"
                         )
                     section = ParserSection.ZONES
                     start_hub = self._parse_hub_endpoint(line, line_number)
                     zones.append(start_hub)
-
 
                 elif line.startswith("end_hub:"):
                     if end_hub is not None:
@@ -61,7 +62,8 @@ class ConfigParser:
                         )
                     if section == ParserSection.CONNECTIONS:
                         raise ConfigError(
-                            f"line {line_number}: bad positionning for end_hub line"
+                            f"line {line_number}: bad positionning for "
+                            "end_hub line"
                         )
                     section = ParserSection.ZONES
                     end_hub = self._parse_hub_endpoint(line, line_number)
@@ -70,7 +72,8 @@ class ConfigParser:
                 elif line.startswith("hub:"):
                     if section == ParserSection.CONNECTIONS:
                         raise ConfigError(
-                            f"line {line_number}: bad positionning for connection line"
+                            f"line {line_number}: bad positionning for "
+                            "connection line"
                         )
                     section = ParserSection.ZONES
                     zones.append(self._parse_hub(line, line_number))
@@ -78,10 +81,13 @@ class ConfigParser:
                 elif line.startswith("connection:"):
                     if section == ParserSection.HEADER:
                         raise ConfigError(
-                            f"line {line_number}: bad positionning for connection line"
+                            f"line {line_number}: bad positionning "
+                            "for connection line"
                         )
                     section = ParserSection.CONNECTIONS
-                    connections.append(self._parse_connection(line, line_number))
+                    connections.append(
+                        self._parse_connection(line, line_number)
+                    )
 
                 else:
                     raise ConfigError(
@@ -127,7 +133,10 @@ class ConfigParser:
 
         return value
 
-    def _parse_hub_endpoint(self, line: str, line_number: int) -> ZoneDefinition:
+    def _parse_hub_endpoint(
+        self, line: str,
+        line_number: int
+    ) -> ZoneDefinition:
         parts: list[str] = line.split(":", 1)
         raw_args: str = parts[1].strip()
 
@@ -137,7 +146,8 @@ class ConfigParser:
         arguments: list[str] = raw_args.split(maxsplit=3)
         if len(arguments) < 3:
             raise ConfigError(
-                f"line {line_number}: wrong value format ({raw_args.strip()}), "
+                f"line {line_number}: wrong value format "
+                f"({raw_args.strip()}), "
                 "(correct format: 'start_hub: <name> <x> <y> [metadata]')"
             )
 
@@ -158,8 +168,8 @@ class ConfigParser:
 
             if not metadata.startswith("[") or not metadata.endswith("]"):
                 raise ConfigError(
-                    f"line {line_number}: starting hub metadata format must be "
-                    "[color=<color>]"
+                    f"line {line_number}: starting hub metadata "
+                    "format must be [color=<color>]"
                 )
 
             metadata = metadata[1:-1]
@@ -168,14 +178,14 @@ class ConfigParser:
 
             if len(parts) != 2 or parts[0] != "color" or not parts[1]:
                 raise ConfigError(
-                    f"line {line_number}: starting hub metadata format must be "
-                    "[color=<color>]"
+                    f"line {line_number}: starting hub metadata "
+                    "format must be [color=<color>]"
                 )
 
             color = parts[1]
 
         hub = ZoneDefinition(name, x, y, ZoneType.NORMAL, color, 0)
-            
+
         return hub
 
     def _parse_hub(self, line: str, line_number: int) -> ZoneDefinition:
@@ -188,7 +198,8 @@ class ConfigParser:
         arguments: list[str] = raw_args.split(maxsplit=3)
         if len(arguments) < 3:
             raise ConfigError(
-                f"line {line_number}: wrong value format ({raw_args.strip()}), "
+                f"line {line_number}: wrong value format "
+                f"({raw_args.strip()}), "
                 "(correct format: 'start_hub: <name> <x> <y> [metadata]')"
             )
 
@@ -248,7 +259,8 @@ class ConfigParser:
                     if zone_defined is True:
                         raise ConfigError(
                             f"line {line_number}: hub metadata format must be "
-                            "[zone=<zone> color=<color> max_drones=<max_drones>]"
+                            "[zone=<zone> color=<color> "
+                            "max_drones=<max_drones>]"
                         )
                     zone_defined = True
                     if parameter[1] == "normal":
@@ -262,14 +274,16 @@ class ConfigParser:
                     else:
                         raise ConfigError(
                             f"line {line_number}: invalid zone type, "
-                            "available zones are normal, blocked, restricted or priority"
+                            "available zones are normal, blocked, "
+                            "restricted or priority"
                         )
 
                 if parameter[0] == "color":
                     if color_defined is True:
                         raise ConfigError(
                             f"line {line_number}: hub metadata format must be "
-                            "[zone=<zone> color=<color> max_drones=<max_drones>]"
+                            "[zone=<zone> color=<color> "
+                            "max_drones=<max_drones>]"
                         )
                     color_defined = True
                     color = parameter[1]
@@ -278,7 +292,8 @@ class ConfigParser:
                     if max_drones_defined is True:
                         raise ConfigError(
                             f"line {line_number}: hub metadata format must be "
-                            "[zone=<zone> color=<color> max_drones=<max_drones>]"
+                            "[zone=<zone> color=<color> "
+                            "max_drones=<max_drones>]"
                         )
                     max_drones_defined = True
                     try:
@@ -287,17 +302,20 @@ class ConfigParser:
                             raise ValueError
                     except ValueError as e:
                         raise ConfigError(
-                            f"line {line_number}: max_drones must be an integer "
-                            "greater than 0"
+                            f"line {line_number}: max_drones must be "
+                            "an integer greater than 0"
                         ) from e
 
         hub = ZoneDefinition(name, x, y, zone_type, color, max_drones)
 
         return hub
 
-    def _parse_connection(self, line: str, line_number: int) -> ConnectionDefinition:
+    def _parse_connection(
+        self, line: str,
+        line_number: int
+    ) -> ConnectionDefinition:
         parts: list[str] = line.split(":", 1)
-        raw_args: str = parts[1].strip()        
+        raw_args: str = parts[1].strip()
 
         if not raw_args:
             raise ConfigError(f"line {line_number}: missing value")
@@ -346,7 +364,7 @@ class ConfigParser:
 
         connection = ConnectionDefinition(
             name,
-            zone_a_name, 
+            zone_a_name,
             zone_b_name,
             max_link_capacity
         )
@@ -356,7 +374,7 @@ class ConfigParser:
     def build_network(self, config: ParsedConfig) -> Network:
         resolved_zones: dict[str, Zone] = {}
         resolved_connections: dict[str, Connection] = {}
-        zones_coordinates: dict[str, Zone] = {}
+        zones_coordinates: dict[tuple[int, int], Zone] = {}
 
         for zone in config.zones:
             if zone.name in resolved_zones:
@@ -365,8 +383,8 @@ class ConfigParser:
                 )
             if zones_coordinates.get((zone.x, zone.y)) is not None:
                 raise ConfigError(
-                    f"Can't buid the hub {zone.name} over another hub with the "
-                    "same coordinates"
+                    f"Can't buid the hub {zone.name} over another "
+                    "hub with the same coordinates"
                 )
 
             resolved_zone = Zone(
