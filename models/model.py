@@ -64,10 +64,13 @@ class Transit:
 
 class Drone:
     def __init__(self, id: int, start_zone: Zone) -> None:
+        from scheduler import Path
         self.id: int = id
         self.state: DroneState = DroneState.IN_ZONE
         self.zone: Zone | None = start_zone
         self.transit: Transit | None = None
+        self.path: Path | None = None
+        self.path_index: int = 0
 
     def is_delivered(self) -> bool:
         return self.state == DroneState.DELIVERED

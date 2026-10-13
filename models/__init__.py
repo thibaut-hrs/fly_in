@@ -1,6 +1,7 @@
 from .model import (
     ZoneType,
     DroneState,
+    Drone,
     Zone,
     Connection,
     Transit,
@@ -11,6 +12,7 @@ from .model import (
 __all__ = [
     "ZoneType",
     "DroneState",
+    "Drone",
     "Zone",
     "Connection",
     "Transit",
