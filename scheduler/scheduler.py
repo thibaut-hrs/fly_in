@@ -61,3 +61,45 @@ class Scheduler:
             zone_occupancy[drone.zone.name] += 1
 
         return zone_occupancy
+
+    def get_projected_zone_occupancy(
+            self,
+            selected_moves: list[Move],
+            arriving_drones: list[Drone]
+    ) -> dict[str, int]:
+        occupancy = self.get_zone_occupancy()
+
+        for move in selected_moves:
+
+            occupancy[move.origin.name] -= 1
+
+            if move.starts_transit is True:
+                continue
+
+            occupancy[move.destination.name] += 1
+
+        for drone in arriving_drones:
+            if drone.transit is None:
+                continue
+
+            occupancy[drone.transit.destination.name] += 1
+
+        return occupancy
+
+    def is_plan_valid(
+        self,
+        selected_moves: list[Move],
+        arriving_drones: list[Drone],
+) -> bool:
+
+
+    def select_moves(
+        self,
+        candidates: list[Move],
+        arriving_drones: list[Drone],
+    ) -> list[Move]:
+        listed_drones: set[Drone] = set()
+        for move in candidates:
+            if move.drone not in listed_drones:
+                listed_drones.add(move.drone)
+
