@@ -59,7 +59,6 @@ class Transit:
     connection: Connection
     origin: Zone
     destination: Zone
-    arrival_turn: int
 
 
 class Drone:

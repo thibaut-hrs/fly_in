@@ -13,7 +13,19 @@ class Scheduler:
         self.drones = drones
 
     def schedule_turn(self) -> TurnPlan:
-        ...
+        candidate_moves: list[Move] = self.get_candidate_moves()
+
+        arriving_drones: list[Drone] = [
+            drone for drone in self.drones
+            if drone.is_in_transit is True
+        ]
+
+        planned_moves: list[Move] = self.select_moves(
+            candidate_moves,
+            arriving_drones
+        )
+
+        return TurnPlan(planned_moves)
 
     def get_candidate_moves(self) -> list[Move]:
         moves: list[Move] = []
@@ -86,11 +98,64 @@ class Scheduler:
 
         return occupancy
 
+    def get_projected_connection_trafic(
+        self,
+        selected_moves: list[Move],
+    ) -> dict[str, int]:
+        connection_trafic: dict[str, int] = {
+            name: 0
+            for name in self.network.connections.keys()
+        }
+
+        for move in selected_moves:
+            connection_trafic[move.connection.name] += 1
+
+        return connection_trafic
+
+
     def is_plan_valid(
         self,
         selected_moves: list[Move],
         arriving_drones: list[Drone],
 ) -> bool:
+        drone_list: set[Drone] = set()
+
+        for move in selected_moves:
+            if move.drone in drone_list:
+                return False
+            drone_list.add(move.drone)
+
+        for drone in arriving_drones:
+            if drone in drone_list:
+                return False
+            drone_list.add(drone)
+
+        projected_zone_occupancy: dict[str, int]
+        projected_zone_occupancy = self.get_projected_zone_occupancy(
+            selected_moves,
+            arriving_drones
+        )
+
+        for zone_name, projected_cap in projected_zone_occupancy.items():
+            max_cap: int = self.network.get_zone(zone_name).max_drones
+            if zone_name == self.network.end_zone.name:
+                continue
+            if projected_cap > max_cap or projected_cap < 0:
+                return False
+
+        projected_connection_occupancy: dict[str, int] = (
+            self.get_projected_connection_trafic(selected_moves)
+        )
+        for connection_name, occupancy in (
+            projected_connection_occupancy.items()
+        ):
+            max_cap = self.network.get_connection(
+                connection_name
+            ).max_link_capacity
+            if occupancy > max_cap:
+                return False
+
+        return True
 
 
     def select_moves(
@@ -98,8 +163,13 @@ class Scheduler:
         candidates: list[Move],
         arriving_drones: list[Drone],
     ) -> list[Move]:
-        listed_drones: set[Drone] = set()
-        for move in candidates:
-            if move.drone not in listed_drones:
-                listed_drones.add(move.drone)
+        selected_moves: list[Move] = []
 
+        for move in candidates:
+            if self.is_plan_valid(
+                selected_moves + [move],
+                arriving_drones
+            ):
+                selected_moves.append(move)
+
+        return selected_moves
