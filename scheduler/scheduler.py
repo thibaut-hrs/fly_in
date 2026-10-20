@@ -138,7 +138,10 @@ class Scheduler:
 
         for zone_name, projected_cap in projected_zone_occupancy.items():
             max_cap: int = self.network.get_zone(zone_name).max_drones
-            if zone_name == self.network.end_zone.name:
+            if (
+                zone_name == self.network.end_zone.name
+                or zone_name == self.network.start_zone.name
+            ):
                 continue
             if projected_cap > max_cap or projected_cap < 0:
                 return False
