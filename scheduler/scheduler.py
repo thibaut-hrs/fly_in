@@ -1,6 +1,6 @@
 from .move import Move
 from .turn_plan import TurnPlan
-from models import Drone, Network, DroneState, ZoneType
+from models import Drone, Network, DroneState, ZoneType, Zone, Transit
 
 
 class Scheduler:
@@ -17,7 +17,7 @@ class Scheduler:
 
         arriving_drones: list[Drone] = [
             drone for drone in self.drones
-            if drone.is_in_transit is True
+            if drone.is_in_transit()
         ]
 
         planned_moves: list[Move] = self.select_moves(
@@ -85,8 +85,8 @@ class Scheduler:
 
             occupancy[move.origin.name] -= 1
 
-            if move.starts_transit is True:
-                continue
+            #if move.starts_transit is True:
+            #    continue
 
             occupancy[move.destination.name] += 1
 
@@ -112,12 +112,11 @@ class Scheduler:
 
         return connection_trafic
 
-
     def is_plan_valid(
         self,
         selected_moves: list[Move],
         arriving_drones: list[Drone],
-) -> bool:
+    ) -> bool:
         drone_list: set[Drone] = set()
 
         for move in selected_moves:
@@ -160,7 +159,6 @@ class Scheduler:
 
         return True
 
-
     def select_moves(
         self,
         candidates: list[Move],
@@ -168,11 +166,13 @@ class Scheduler:
     ) -> list[Move]:
         selected_moves: list[Move] = []
 
+
         for move in candidates:
             if self.is_plan_valid(
                 selected_moves + [move],
                 arriving_drones
             ):
+                
                 selected_moves.append(move)
 
         return selected_moves

@@ -7,5 +7,6 @@ from .pathfinder import PathFinder
 __all__ = [
     "Path",
     "TurnPlan",
-    "Scheduler"
+    "Scheduler",
+    "PathFinder"
 ]
