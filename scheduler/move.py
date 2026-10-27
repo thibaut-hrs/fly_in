@@ -1,10 +1,13 @@
 from dataclasses import dataclass
-from models import Drone, Zone, Connection
+from models import Drone, Zone, Connection, DroneSnapshot
+
+
+DroneLike = Drone | DroneSnapshot
 
 
 @dataclass
 class Move:
-    drone: Drone
+    drone: DroneLike
     origin: Zone
     destination: Zone
     connection: Connection

@@ -6,6 +6,8 @@ from .model import (
     Connection,
     Transit,
     Network,
+    DroneSnapshot,
+    TransitSnapshot
 )
 
 
@@ -16,5 +18,7 @@ __all__ = [
     "Zone",
     "Connection",
     "Transit",
-    "Network"
+    "Network",
+    "DroneSnapshot",
+    "TransitSnapshot"
 ]

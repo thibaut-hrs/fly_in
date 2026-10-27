@@ -1,7 +1,10 @@
 from .move import Move
 from .turn_plan import TurnPlan
-from models import Drone, Network, DroneState, ZoneType, Zone, Transit
+from models import Drone, Network, DroneState, ZoneType, DroneSnapshot
+from simulation.snapshot import SimulationSnapshot
 
+
+DroneLike = Drone | DroneSnapshot
 
 class Scheduler:
     def __init__(
@@ -12,25 +15,33 @@ class Scheduler:
         self.network = network
         self.drones = drones
 
-    def schedule_turn(self) -> TurnPlan:
-        candidate_moves: list[Move] = self.get_candidate_moves()
+    def plan_turn(
+        self,
+        drones: list[DroneLike],
+    ) -> TurnPlan:
+        candidate_moves = self.get_candidate_moves(drones)
 
-        arriving_drones: list[Drone] = [
-            drone for drone in self.drones
+        arriving_drones = [
+            drone
+            for drone in drones
             if drone.is_in_transit()
         ]
 
-        planned_moves: list[Move] = self.select_moves(
+        planned_moves = self.select_moves(
+            drones,
             candidate_moves,
-            arriving_drones
+            arriving_drones,
         )
 
         return TurnPlan(planned_moves)
 
-    def get_candidate_moves(self) -> list[Move]:
+    def schedule_turn(self) -> TurnPlan:
+        return self.plan_turn(self.drones)
+
+    def get_candidate_moves(self, drones: list[DroneLike]) -> list[Move]:
         moves: list[Move] = []
 
-        for drone in self.drones:
+        for drone in drones:
 
             if drone.state != DroneState.IN_ZONE:
                 continue
@@ -57,13 +68,13 @@ class Scheduler:
 
         return moves
 
-    def get_zone_occupancy(self) -> dict[str, int]:
+    def get_zone_occupancy(self, drones: list[DroneLike]) -> dict[str, int]:
         zone_occupancy: dict[str, int] = {
             zone: 0
             for zone in self.network.zones.keys()
         }
 
-        for drone in self.drones:
+        for drone in drones:
             if drone.state != DroneState.IN_ZONE:
                 continue
 
@@ -76,19 +87,18 @@ class Scheduler:
 
     def get_projected_zone_occupancy(
             self,
+            drones: list[DroneLike],
             selected_moves: list[Move],
             arriving_drones: list[Drone]
     ) -> dict[str, int]:
-        occupancy = self.get_zone_occupancy()
+        occupancy = self.get_zone_occupancy(drones)
 
         for move in selected_moves:
 
             occupancy[move.origin.name] -= 1
 
-            #if move.starts_transit is True:
-            #    continue
-
-            occupancy[move.destination.name] += 1
+            if not move.starts_transit:
+                occupancy[move.destination.name] += 1
 
         for drone in arriving_drones:
             if drone.transit is None:
@@ -114,10 +124,11 @@ class Scheduler:
 
     def is_plan_valid(
         self,
+        drones: list[DroneLike],
         selected_moves: list[Move],
         arriving_drones: list[Drone],
     ) -> bool:
-        drone_list: set[Drone] = set()
+        drone_list: set[DroneLike] = set()
 
         for move in selected_moves:
             if move.drone in drone_list:
@@ -131,6 +142,7 @@ class Scheduler:
 
         projected_zone_occupancy: dict[str, int]
         projected_zone_occupancy = self.get_projected_zone_occupancy(
+            drones,
             selected_moves,
             arriving_drones
         )
@@ -161,18 +173,99 @@ class Scheduler:
 
     def select_moves(
         self,
+        drones: list[DroneLike],
         candidates: list[Move],
-        arriving_drones: list[Drone],
+        arriving_drones: list[DroneLike],
     ) -> list[Move]:
         selected_moves: list[Move] = []
 
+        reference_snapshot = SimulationSnapshot.from_drones(drones)
 
         for move in candidates:
-            if self.is_plan_valid(
-                selected_moves + [move],
-                arriving_drones
+            proposed_moves = selected_moves + [move]
+
+            if not self.is_plan_valid(
+                drones,
+                proposed_moves,
+                arriving_drones,
             ):
-                
-                selected_moves.append(move)
+                continue
+
+            projected_snapshot = self.create_projected_snapshot(
+                reference_snapshot,
+                proposed_moves,
+                arriving_drones,
+            )
+
+            if not self.is_next_turn_valid(projected_snapshot):
+                continue
+
+            selected_moves.append(move)
 
         return selected_moves
+
+    def is_next_turn_valid(
+        self,
+        snapshot: SimulationSnapshot,
+    ) -> bool:
+        projected_state = snapshot.copy()
+
+        next_plan = self.plan_turn(projected_state.drones)
+
+        if not self.is_plan_valid(
+            projected_state.drones,
+            next_plan.moves,
+            [
+                drone
+                for drone in projected_state.drones
+                if drone.is_in_transit()
+            ],
+        ):
+            return False
+
+        projected_state.apply_turn(
+            next_plan,
+            self.network.end_zone,
+        )
+
+        return True
+
+    def create_projected_snapshot(
+        self,
+        reference_snapshot: SimulationSnapshot,
+        selected_moves: list[Move],
+        arriving_drones: list[DroneLike],
+    ) -> SimulationSnapshot:
+        snapshot = reference_snapshot.copy()
+
+        snapshot_by_id = {
+            drone.id: drone
+            for drone in snapshot.drones
+        }
+
+        snapshot_moves: list[Move] = []
+
+        for move in selected_moves:
+            snapshot_drone = snapshot_by_id[move.drone.id]
+
+            snapshot_moves.append(
+                Move(
+                    drone=snapshot_drone,
+                    origin=move.origin,
+                    destination=move.destination,
+                    connection=move.connection,
+                    starts_transit=move.starts_transit,
+                )
+            )
+
+        snapshot_arrivals = [
+            snapshot_by_id[drone.id]
+            for drone in arriving_drones
+        ]
+
+        snapshot.apply_turn(
+            TurnPlan(snapshot_moves),
+            self.network.end_zone,
+        )
+
+        return snapshot

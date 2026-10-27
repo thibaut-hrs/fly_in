@@ -1,5 +1,10 @@
 from dataclasses import dataclass
 from enum import Enum
+from typing import TYPE_CHECKING
+
+
+if TYPE_CHECKING:
+    from scheduler import Path
 
 
 class ZoneType(Enum):
@@ -61,9 +66,29 @@ class Transit:
     destination: Zone
 
 
+@dataclass
+class TransitSnapshot:
+    connection: Connection
+    origin: Zone
+    destination: Zone
+
+    @classmethod
+    def from_transit(
+        cls,
+        transit: Transit | None,
+    ) -> TransitSnapshot | None:
+        if transit is None:
+            return None
+
+        return cls(
+            connection=transit.connection,
+            origin=transit.origin,
+            destination=transit.destination,
+        )
+
+
 class Drone:
     def __init__(self, id: int, start_zone: Zone) -> None:
-        from scheduler import Path
         self.id: int = id
         self.state: DroneState = DroneState.IN_ZONE
         self.zone: Zone | None = start_zone
@@ -76,6 +101,35 @@ class Drone:
 
     def is_in_transit(self) -> bool:
         return self.state == DroneState.IN_TRANSIT
+
+
+class DroneSnapshot(Drone):
+    def __init__(
+        self,
+        id: int,
+        state: DroneState,
+        zone: Zone | None,
+        transit: Transit | None,
+        path: Path | None,
+        path_index: int
+    ):
+        self.id = id
+        self.state = state
+        self.zone = zone
+        self.transit = transit
+        self.path = path
+        self.path_index = path_index
+
+    @classmethod
+    def from_drone(cls, drone: Drone) -> DroneSnapshot:
+        return cls(
+            id=drone.id,
+            state=drone.state,
+            zone=drone.zone,
+            transit=TransitSnapshot.from_transit(drone.transit),
+            path=drone.path,
+            path_index=drone.path_index,
+        )
 
 
 class Network:

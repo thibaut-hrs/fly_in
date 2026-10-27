@@ -1,0 +1,1327 @@
+class ConfigError(Exception):
+    def __init__(self,  message: str = "Unknown config error") -> None:
+        super().__init__(message)
+from .exceptions import ConfigError
+
+
+__all__ = ["ConfigError"]
+from .model import (
+    ZoneType,
+    DroneState,
+    Drone,
+    Zone,
+    Connection,
+    Transit,
+    Network,
+    DroneSnapshot,
+    TransitSnapshot
+)
+
+
+__all__ = [
+    "ZoneType",
+    "DroneState",
+    "Drone",
+    "Zone",
+    "Connection",
+    "Transit",
+    "Network",
+    "DroneSnapshot",
+    "TransitSnapshot"
+]
+from dataclasses import dataclass
+from enum import Enum
+from typing import TYPE_CHECKING
+
+
+if TYPE_CHECKING:
+    from scheduler import Path
+
+
+class ZoneType(Enum):
+    NORMAL = 1
+    BLOCKED = 2
+    RESTRICTED = 3
+    PRIORITY = 4
+
+
+class DroneState(Enum):
+    IN_ZONE = 1
+    IN_TRANSIT = 2
+    DELIVERED = 3
+
+
+@dataclass
+class Zone:
+    name: str
+    x: int
+    y: int
+    zone_type: ZoneType
+    color: str | None
+    max_drones: int
+
+    def is_blocked(self) -> bool:
+        return self.zone_type == ZoneType.BLOCKED
+
+    def is_accessible(self) -> bool:
+        return self.zone_type != ZoneType.BLOCKED
+
+    def movement_cost(self) -> int:
+        if self.zone_type == ZoneType.RESTRICTED:
+            return 2
+        return 1
+
+
+@dataclass
+class Connection:
+    name: str
+    zone_a: Zone
+    zone_b: Zone
+    max_link_capacity: int
+
+    def get_other_zone(self, zone: Zone) -> Zone:
+        if zone == self.zone_a:
+            return self.zone_b
+        elif zone == self.zone_b:
+            return self.zone_a
+        else:
+            raise ValueError(
+                f"{zone.name} is not one of the two zones of this connection"
+            )
+
+
+@dataclass
+class Transit:
+    connection: Connection
+    origin: Zone
+    destination: Zone
+
+
+@dataclass
+class TransitSnapshot:
+    connection: Connection
+    origin: Zone
+    destination: Zone
+
+    @classmethod
+    def from_transit(
+        cls,
+        transit: Transit | None,
+    ) -> TransitSnapshot | None:
+        if transit is None:
+            return None
+
+        return cls(
+            connection=transit.connection,
+            origin=transit.origin,
+            destination=transit.destination,
+        )
+
+
+class Drone:
+    def __init__(self, id: int, start_zone: Zone) -> None:
+        self.id: int = id
+        self.state: DroneState = DroneState.IN_ZONE
+        self.zone: Zone | None = start_zone
+        self.transit: Transit | None = None
+        self.path: Path | None = None
+        self.path_index: int = 0
+
+    def is_delivered(self) -> bool:
+        return self.state == DroneState.DELIVERED
+
+    def is_in_transit(self) -> bool:
+        return self.state == DroneState.IN_TRANSIT
+
+
+class DroneSnapshot(Drone):
+    def __init__(
+        self,
+        id: int,
+        state: DroneState,
+        zone: Zone | None,
+        transit: Transit | None,
+        path: Path | None,
+        path_index: int
+    ):
+        self.id = id
+        self.state = state
+        self.zone = zone
+        self.transit = transit
+        self.path = path
+        self.path_index = path_index
+
+    @classmethod
+    def from_drone(cls, drone: Drone) -> DroneSnapshot:
+        return cls(
+            id=drone.id,
+            state=drone.state,
+            zone=drone.zone,
+            transit=TransitSnapshot.from_transit(drone.transit),
+            path=drone.path,
+            path_index=drone.path_index,
+        )
+
+
+class Network:
+    def __init__(
+            self,
+            zones: dict[str, Zone],
+            connections: dict[str, Connection],
+            start_zone: Zone,
+            end_zone: Zone
+    ) -> None:
+        self.zones: dict[str, Zone] = zones
+        self.connections: dict[str, Connection] = connections
+        self.start_zone: Zone = start_zone
+        self.end_zone: Zone = end_zone
+
+        self.adjacency: dict[str, list[Connection]] = {}
+        for key in self.zones.keys():
+            self.adjacency[key] = []
+        for connection in self.connections.values():
+            self.adjacency[connection.zone_a.name].append(connection)
+            self.adjacency[connection.zone_b.name].append(connection)
+
+    def add_zone(self, new_zone: Zone) -> None:
+        if self.zones.get(new_zone.name) is not None:
+            raise ValueError(
+                f"A zone with the name '{new_zone.name}' already exists"
+            )
+
+        self.zones[new_zone.name] = new_zone
+        self.adjacency[new_zone.name] = []
+
+    def add_connection(self, new_connection: Connection) -> None:
+        if (
+            self.zones.get(new_connection.zone_a.name) is None
+            or self.zones.get(new_connection.zone_b.name) is None
+        ):
+            raise ValueError(
+                "One of the two point of the connection "
+                f"{new_connection.name} doesn't exist, "
+                "unable to append the connection to the network"
+            )
+        if self.has_connection(new_connection.name):
+            raise ValueError(
+                f"The connection {new_connection.name} already exists"
+            )
+
+        self.connections[new_connection.name] = new_connection
+        self.adjacency[new_connection.zone_a.name].append(new_connection)
+        self.adjacency[new_connection.zone_b.name].append(new_connection)
+
+    def get_zone(self, zone_name: str) -> Zone:
+        zone: Zone | None = self.zones.get(zone_name)
+        if zone is None:
+            raise ValueError(f"Can't find zone {zone_name} in the network")
+        else:
+            return zone
+
+    def get_connections_from_zone(self, zone: Zone) -> list[Connection]:
+        connections: list[Connection] | None = self.adjacency.get(zone.name)
+        if connections is None:
+            raise ValueError(f"Can't find zone {zone.name} in the network")
+        else:
+            return connections
+
+    def get_connection(self, connection_name: str) -> Connection:
+        connection: Connection | None = self.connections.get(connection_name)
+        if connection is None:
+            raise ValueError(
+                f"Cant find connection {connection_name} "
+                "in the network"
+            )
+        return connection
+
+    def has_zone(self, zone_name: str) -> bool:
+        return zone_name in self.zones
+
+    def has_connection(self, connection_name: str) -> bool:
+        return connection_name in self.connections
+
+    def print_network(self) -> None:
+        print("    NETWORK    \n")
+
+        print("Zones:")
+        for zone in self.zones.values():
+            print(
+                f"    Name: {zone.name} (x={zone.x}, y={zone.y}), "
+                f"type: {zone.zone_type}, color: {zone.color}, "
+                f"max_drones: {zone.max_drones}"
+            )
+        print("")
+
+        print("Connections:")
+        for connection in self.connections.values():
+            print(
+                f"    Name: {connection.name}, "
+                f"max_drones: {connection.max_link_capacity}"
+            )
+        print("")
+
+        print("Adjacancy:")
+        for name, connections in self.adjacency.items():
+            print(f"    {name} connections: ", end="")
+            for connection in connections:
+                print(f"{connection.name}, ", end="")
+            print("")
+from enum import Enum
+from .definitions import ParsedConfig, ZoneDefinition, ConnectionDefinition
+from exceptions import ConfigError
+from models import ZoneType, Network, Zone, Connection
+
+
+class ParserSection(Enum):
+    HEADER = 1
+    ZONES = 2
+    CONNECTIONS = 3
+
+
+class ConfigParser:
+    def parse(self, filename: str) -> ParsedConfig:
+        with open(filename) as f:
+            lines: list[str] = f.readlines()
+            section: ParserSection = ParserSection.HEADER
+
+            nb_drones: int | None = None
+            start_hub: ZoneDefinition | None = None
+            end_hub: ZoneDefinition | None = None
+            zones: list[ZoneDefinition] = []
+            connections: list[ConnectionDefinition] = []
+
+            for line_number, line in enumerate(lines, start=1):
+
+                line = line.strip()
+
+                if not line or line.startswith('#'):
+                    continue
+
+                elif line.startswith("nb_drones:"):
+                    if section != ParserSection.HEADER:
+                        raise ConfigError(
+                            f"line {line_number}: bad positionning "
+                            "for nb_drones line"
+                        )
+                    if nb_drones is not None:
+                        raise ConfigError(
+                            f"line {line_number}: nb_drones already defined"
+                        )
+                    nb_drones = self._parse_nb_drones(line, line_number)
+
+                elif line.startswith("start_hub:"):
+                    if start_hub is not None:
+                        raise ConfigError(
+                            f"line {line_number}: start_hub already defined"
+                        )
+                    if section == ParserSection.CONNECTIONS:
+                        raise ConfigError(
+                            f"line {line_number}: bad positionning for "
+                            "start_hub line"
+                        )
+                    section = ParserSection.ZONES
+                    start_hub = self._parse_hub_endpoint(line, line_number)
+                    zones.append(start_hub)
+
+                elif line.startswith("end_hub:"):
+                    if end_hub is not None:
+                        raise ConfigError(
+                            f"line {line_number}: end_hub already defined"
+                        )
+                    if section == ParserSection.CONNECTIONS:
+                        raise ConfigError(
+                            f"line {line_number}: bad positionning for "
+                            "end_hub line"
+                        )
+                    section = ParserSection.ZONES
+                    end_hub = self._parse_hub_endpoint(line, line_number)
+                    zones.append(end_hub)
+
+                elif line.startswith("hub:"):
+                    if section == ParserSection.CONNECTIONS:
+                        raise ConfigError(
+                            f"line {line_number}: bad positionning for "
+                            "connection line"
+                        )
+                    section = ParserSection.ZONES
+                    zones.append(self._parse_hub(line, line_number))
+
+                elif line.startswith("connection:"):
+                    if section == ParserSection.HEADER:
+                        raise ConfigError(
+                            f"line {line_number}: bad positionning "
+                            "for connection line"
+                        )
+                    section = ParserSection.CONNECTIONS
+                    connections.append(
+                        self._parse_connection(line, line_number)
+                    )
+
+                else:
+                    raise ConfigError(
+                        f"line {line_number}: invalid format"
+                    )
+
+            if nb_drones is None:
+                raise ConfigError("Missing nb_drones")
+
+            if start_hub is None:
+                raise ConfigError("Missing start_hub")
+
+            if end_hub is None:
+                raise ConfigError("Missing end_hub")
+
+        return ParsedConfig(
+            nb_drones,
+            start_hub.name,
+            end_hub.name,
+            zones,
+            connections
+        )
+
+    def _parse_nb_drones(self, line: str, line_number: int) -> int:
+        parts: list[str] = line.split(":", 1)
+        value_str: str = parts[1].strip()
+
+        if not value_str:
+            raise ConfigError(f"line {line_number}: missing value")
+
+        try:
+            value: int = int(value_str)
+        except ValueError as e:
+            raise ConfigError(
+                f"line {line_number}: wrong value format ({value_str}), "
+                "this should be a valid integer"
+            ) from e
+
+        if value <= 0:
+            raise ConfigError(
+                f"line {line_number}: nb_drones must be greater than 0"
+            )
+
+        return value
+
+    def _parse_hub_endpoint(
+        self, line: str,
+        line_number: int
+    ) -> ZoneDefinition:
+        parts: list[str] = line.split(":", 1)
+        raw_args: str = parts[1].strip()
+
+        if not raw_args:
+            raise ConfigError(f"line {line_number}: missing value")
+
+        arguments: list[str] = raw_args.split(maxsplit=3)
+        if len(arguments) < 3:
+            raise ConfigError(
+                f"line {line_number}: wrong value format "
+                f"({raw_args.strip()}), "
+                "(correct format: 'start_hub: <name> <x> <y> [metadata]')"
+            )
+
+        name: str = arguments[0].strip()
+
+        try:
+            x: int = int(arguments[1])
+            y: int = int(arguments[2])
+        except ValueError as e:
+            raise ConfigError(
+                f"line {line_number}: coordinates must be valid integers"
+            ) from e
+
+        color: str | None = None
+
+        if len(arguments) > 3:
+            metadata = arguments[3]
+
+            if not metadata.startswith("[") or not metadata.endswith("]"):
+                raise ConfigError(
+                    f"line {line_number}: starting hub metadata "
+                    "format must be [color=<color>]"
+                )
+
+            metadata = metadata[1:-1]
+
+            parts = metadata.split("=", 1)
+
+            if len(parts) != 2 or parts[0] != "color" or not parts[1]:
+                raise ConfigError(
+                    f"line {line_number}: starting hub metadata "
+                    "format must be [color=<color>]"
+                )
+
+            color = parts[1]
+
+        hub = ZoneDefinition(name, x, y, ZoneType.NORMAL, color, 0)
+
+        return hub
+
+    def _parse_hub(self, line: str, line_number: int) -> ZoneDefinition:
+        parts: list[str] = line.split(":", 1)
+        raw_args: str = parts[1].strip()
+
+        if not raw_args:
+            raise ConfigError(f"line {line_number}: missing value")
+
+        arguments: list[str] = raw_args.split(maxsplit=3)
+        if len(arguments) < 3:
+            raise ConfigError(
+                f"line {line_number}: wrong value format "
+                f"({raw_args.strip()}), "
+                "(correct format: 'start_hub: <name> <x> <y> [metadata]')"
+            )
+
+        name: str = arguments[0].strip()
+
+        try:
+            x: int = int(arguments[1])
+            y: int = int(arguments[2])
+        except ValueError as e:
+            raise ConfigError(
+                f"line {line_number}: coordinates must be valid integers"
+            ) from e
+
+        zone_type: ZoneType = ZoneType.NORMAL
+        color: str | None = None
+        max_drones: int = 1
+
+        if len(arguments) > 3:
+            metadata = arguments[3]
+
+            zone_defined: bool = False
+            color_defined: bool = False
+            max_drones_defined: bool = False
+
+            if not metadata.startswith("[") or not metadata.endswith("]"):
+                raise ConfigError(
+                    f"line {line_number}: hub metadata format must be "
+                    "[zone=<zone> color=<color> max_drones=<max_drones>]"
+                )
+
+            metadata = metadata[1:-1]
+
+            metadata_parts = metadata.split()
+            if len(metadata_parts) > 3:
+                raise ConfigError(
+                    f"line {line_number}: hub metadata format must be "
+                    "[zone=<zone> color=<color> max_drones=<max_drones>]"
+                )
+
+            for part in metadata_parts:
+                parameter: list[str] = part.split("=", 1)
+
+                if (
+                    len(parameter) != 2 or not parameter[1]
+                    or (
+                        parameter[0] != "zone"
+                        and parameter[0] != "color"
+                        and parameter[0] != "max_drones"
+                    )
+                ):
+                    raise ConfigError(
+                        f"line {line_number}: hub metadata format must be "
+                        "[zone=<zone> color=<color> max_drones=<max_drones>]"
+                    )
+
+                if parameter[0] == "zone":
+                    if zone_defined is True:
+                        raise ConfigError(
+                            f"line {line_number}: hub metadata format must be "
+                            "[zone=<zone> color=<color> "
+                            "max_drones=<max_drones>]"
+                        )
+                    zone_defined = True
+                    if parameter[1] == "normal":
+                        zone_type = ZoneType.NORMAL
+                    elif parameter[1] == "blocked":
+                        zone_type = ZoneType.BLOCKED
+                    elif parameter[1] == "restricted":
+                        zone_type = ZoneType.RESTRICTED
+                    elif parameter[1] == "priority":
+                        zone_type = ZoneType.PRIORITY
+                    else:
+                        raise ConfigError(
+                            f"line {line_number}: invalid zone type, "
+                            "available zones are normal, blocked, "
+                            "restricted or priority"
+                        )
+
+                if parameter[0] == "color":
+                    if color_defined is True:
+                        raise ConfigError(
+                            f"line {line_number}: hub metadata format must be "
+                            "[zone=<zone> color=<color> "
+                            "max_drones=<max_drones>]"
+                        )
+                    color_defined = True
+                    color = parameter[1]
+
+                if parameter[0] == "max_drones":
+                    if max_drones_defined is True:
+                        raise ConfigError(
+                            f"line {line_number}: hub metadata format must be "
+                            "[zone=<zone> color=<color> "
+                            "max_drones=<max_drones>]"
+                        )
+                    max_drones_defined = True
+                    try:
+                        max_drones = int(parameter[1])
+                        if max_drones < 1:
+                            raise ValueError
+                    except ValueError as e:
+                        raise ConfigError(
+                            f"line {line_number}: max_drones must be "
+                            "an integer greater than 0"
+                        ) from e
+
+        hub = ZoneDefinition(name, x, y, zone_type, color, max_drones)
+
+        return hub
+
+    def _parse_connection(
+        self, line: str,
+        line_number: int
+    ) -> ConnectionDefinition:
+        parts: list[str] = line.split(":", 1)
+        raw_args: str = parts[1].strip()
+
+        if not raw_args:
+            raise ConfigError(f"line {line_number}: missing value")
+
+        arguments: list[str] = raw_args.split(maxsplit=1)
+        name: str = arguments[0].strip()
+        splitted_name: list[str] = name.split("-", maxsplit=1)
+        if len(splitted_name) != 2:
+            raise ConfigError(
+                f"line {line_number}: Connection name format must be "
+                "<zone_a_name-zone_b_name>"
+            )
+
+        zone_a_name: str = splitted_name[0]
+        zone_b_name: str = splitted_name[1]
+
+        max_link_capacity: int = 1
+
+        if len(arguments) > 1:
+            metadata = arguments[1]
+
+            if not metadata.startswith("[") or not metadata.endswith("]"):
+                raise ConfigError(
+                    f"line {line_number}: connection metadata format must be "
+                    "[max_link_capacity=<max_link_capacity>]"
+                )
+
+            metadata = metadata[1:-1]
+            parameter: list[str] = metadata.split("=", maxsplit=1)
+
+            if parameter[0] != "max_link_capacity":
+                raise ConfigError(
+                    f"line {line_number}: connection metadata format must be "
+                    "[max_link_capacity=<max_link_capacity>]"
+                )
+
+            try:
+                max_link_capacity = int(parameter[1])
+                if max_link_capacity < 1:
+                    raise ValueError
+            except ValueError as e:
+                raise ConfigError(
+                    f"line {line_number}: max_link_capacity must be an "
+                    "integer greater than 0"
+                ) from e
+
+        connection = ConnectionDefinition(
+            name,
+            zone_a_name,
+            zone_b_name,
+            max_link_capacity
+        )
+
+        return connection
+
+    def build_network(self, config: ParsedConfig) -> Network:
+        resolved_zones: dict[str, Zone] = {}
+        resolved_connections: dict[str, Connection] = {}
+        zones_coordinates: dict[tuple[int, int], Zone] = {}
+
+        for zone in config.zones:
+            if zone.name in resolved_zones:
+                raise ConfigError(
+                    f"Multiple definition for the hub {zone.name}"
+                )
+            if zones_coordinates.get((zone.x, zone.y)) is not None:
+                raise ConfigError(
+                    f"Can't buid the hub {zone.name} over another "
+                    "hub with the same coordinates"
+                )
+
+            resolved_zone = Zone(
+                zone.name,
+                zone.x,
+                zone.y,
+                zone.zone_type,
+                zone.color,
+                zone.max_drones
+            )
+            resolved_zones[zone.name] = resolved_zone
+            zones_coordinates[(zone.x, zone.y)] = resolved_zone
+
+        for connection in config.connections:
+            rev_name = connection.zone_b_name + "-" + connection.zone_a_name
+            if (
+                connection.name in resolved_connections
+                or rev_name in resolved_connections
+            ):
+                raise ConfigError(
+                    f"Multiple definition for the connection {connection.name}"
+                )
+            if (
+                connection.zone_a_name not in resolved_zones
+                or connection.zone_b_name not in resolved_zones
+            ):
+                raise ConfigError(
+                    f"Can't resolve zones for the connection {connection.name}"
+                )
+            if (connection.zone_a_name == connection.zone_b_name):
+                raise ConfigError(
+                    f"can't resolve {connection.name} (zone A and zone B "
+                    "must be different)"
+                )
+
+            resolved_connection = Connection(
+                connection.name,
+                resolved_zones[connection.zone_a_name],
+                resolved_zones[connection.zone_b_name],
+                connection.max_link_capacity
+            )
+            resolved_connections[connection.name] = resolved_connection
+
+        return Network(
+            resolved_zones,
+            resolved_connections,
+            resolved_zones[config.start_zone_name],
+            resolved_zones[config.end_zone_name]
+        )
+from dataclasses import dataclass
+from models import ZoneType
+
+
+@dataclass
+class ZoneDefinition:
+    name: str
+    x: int
+    y: int
+    zone_type: ZoneType
+    color: str | None
+    max_drones: int
+
+
+@dataclass
+class ConnectionDefinition:
+    name: str
+    zone_a_name: str
+    zone_b_name: str
+    max_link_capacity: int
+
+
+@dataclass
+class ParsedConfig:
+    nb_drones: int
+    start_zone_name: str
+    end_zone_name: str
+    zones: list[ZoneDefinition]
+    connections: list[ConnectionDefinition]
+from .config_parser import ConfigParser, ZoneDefinition, ConnectionDefinition
+
+
+__all__ = [
+    "ConfigParser",
+    "ParsedConfig",
+    "ZoneDefinition",
+    "ConnectionDefinition"
+]
+from .path import Path
+from .turn_plan import TurnPlan
+from .scheduler import Scheduler
+from .pathfinder import PathFinder
+
+
+__all__ = [
+    "Path",
+    "TurnPlan",
+    "Scheduler",
+    "PathFinder"
+]
+from dataclasses import dataclass
+from models import Drone, Zone, Connection, DroneSnapshot
+
+
+DroneLike = Drone | DroneSnapshot
+
+
+@dataclass
+class Move:
+    drone: DroneLike
+    origin: Zone
+    destination: Zone
+    connection: Connection
+    starts_transit: bool
+from models import Network, Zone, Connection
+from .path import Path
+from math import inf
+from heapq import heappop, heappush
+
+
+class PathFinder:
+    def __init__(self, network: Network):
+        self.network = network
+
+    def find_path(self) -> Path | None:
+        distance: dict[str, float] = {}
+        for zone in self.network.zones.values():
+            distance[zone.name] = inf
+        distance[self.network.start_zone.name] = 0
+
+        previous_zone: dict[str, str | None] = {}
+        previous_connection: dict[str, Connection | None] = {}
+
+        previous_zone[self.network.start_zone.name] = None
+        previous_connection[self.network.start_zone.name] = None
+
+        heap: list[tuple[float, str]] = [(0, self.network.start_zone.name)]
+
+        current_zone: str | None
+
+        while heap:
+
+            current_distance, current_zone = heappop(heap)
+
+            if current_distance > distance[current_zone]:
+                continue
+
+            connections: list[Connection]
+            connections = self.network.adjacency[current_zone]
+
+            for connection in connections:
+                next_zone = connection.get_other_zone(
+                    self.network.zones[current_zone]
+                )
+
+                if next_zone.is_blocked():
+                    continue
+
+                new_distance = (
+                    current_distance + next_zone.movement_cost()
+                )
+
+                if new_distance < distance[next_zone.name]:
+                    distance[next_zone.name] = new_distance
+                    previous_zone[next_zone.name] = current_zone
+                    previous_connection[next_zone.name] = connection
+
+                    heappush(heap, (new_distance, next_zone.name))
+
+        if distance[self.network.end_zone.name] == inf:
+            return None
+
+        path_zones: list[Zone] = []
+        path_connections: list[Connection] = []
+
+        current_zone = self.network.end_zone.name
+
+        while current_zone is not None:
+            path_zones.append(self.network.zones[current_zone])
+
+            current_connection = previous_connection[current_zone]
+
+            if current_connection is not None:
+                path_connections.append(current_connection)
+
+            current_zone = previous_zone[current_zone]
+
+        path_zones.reverse()
+        path_connections.reverse()
+
+        return Path(
+            path_zones,
+            path_connections,
+            int(distance[self.network.end_zone.name])
+        )
+from models import Zone, Connection
+
+
+class Path:
+    def __init__(
+        self,
+        zones: list[Zone],
+        connections: list[Connection],
+        cost: int,
+    ) -> None:
+        self.zones = zones
+        self.connections = connections
+        self.cost = cost
+from .move import Move
+from .turn_plan import TurnPlan
+from models import Drone, Network, DroneState, ZoneType, DroneSnapshot
+from simulation.snapshot import SimulationSnapshot
+
+
+DroneLike = Drone | DroneSnapshot
+
+class Scheduler:
+    def __init__(
+        self,
+        network: Network,
+        drones: list[Drone],
+    ) -> None:
+        self.network = network
+        self.drones = drones
+
+    def plan_turn(
+        self,
+        drones: list[DroneLike],
+    ) -> TurnPlan:
+        candidate_moves = self.get_candidate_moves(drones)
+
+        arriving_drones = [
+            drone
+            for drone in drones
+            if drone.is_in_transit()
+        ]
+
+        planned_moves = self.select_moves(
+            drones,
+            candidate_moves,
+            arriving_drones,
+        )
+
+        return TurnPlan(planned_moves)
+
+    def schedule_turn(self) -> TurnPlan:
+        return self.plan_turn(self.drones)
+
+    def get_candidate_moves(self, drones: list[DroneLike]) -> list[Move]:
+        moves: list[Move] = []
+
+        for drone in drones:
+
+            if drone.state != DroneState.IN_ZONE:
+                continue
+
+            if drone.path is None or drone.zone is None:
+                continue
+
+            if drone.path_index >= len(drone.path.zones) - 1:
+                continue
+
+            next_zone = drone.path.zones[drone.path_index + 1]
+            next_connection = drone.path.connections[drone.path_index]
+            starts_transit = next_zone.zone_type == ZoneType.RESTRICTED
+
+            new_move: Move = Move(
+                drone,
+                drone.zone,
+                next_zone,
+                next_connection,
+                starts_transit
+            )
+
+            moves.append(new_move)
+
+        return moves
+
+    def get_zone_occupancy(self, drones: list[DroneLike]) -> dict[str, int]:
+        zone_occupancy: dict[str, int] = {
+            zone: 0
+            for zone in self.network.zones.keys()
+        }
+
+        for drone in drones:
+            if drone.state != DroneState.IN_ZONE:
+                continue
+
+            if drone.zone is None:
+                continue
+
+            zone_occupancy[drone.zone.name] += 1
+
+        return zone_occupancy
+
+    def get_projected_zone_occupancy(
+            self,
+            drones: list[DroneLike],
+            selected_moves: list[Move],
+            arriving_drones: list[Drone]
+    ) -> dict[str, int]:
+        occupancy = self.get_zone_occupancy(drones)
+
+        for move in selected_moves:
+
+            occupancy[move.origin.name] -= 1
+
+            if not move.starts_transit:
+                occupancy[move.destination.name] += 1
+
+        for drone in arriving_drones:
+            if drone.transit is None:
+                continue
+
+            occupancy[drone.transit.destination.name] += 1
+
+        return occupancy
+
+    def get_projected_connection_trafic(
+        self,
+        selected_moves: list[Move],
+    ) -> dict[str, int]:
+        connection_trafic: dict[str, int] = {
+            name: 0
+            for name in self.network.connections.keys()
+        }
+
+        for move in selected_moves:
+            connection_trafic[move.connection.name] += 1
+
+        return connection_trafic
+
+    def is_plan_valid(
+        self,
+        drones: list[DroneLike],
+        selected_moves: list[Move],
+        arriving_drones: list[Drone],
+    ) -> bool:
+        drone_list: set[DroneLike] = set()
+
+        for move in selected_moves:
+            if move.drone in drone_list:
+                return False
+            drone_list.add(move.drone)
+
+        for drone in arriving_drones:
+            if drone in drone_list:
+                return False
+            drone_list.add(drone)
+
+        projected_zone_occupancy: dict[str, int]
+        projected_zone_occupancy = self.get_projected_zone_occupancy(
+            drones,
+            selected_moves,
+            arriving_drones
+        )
+
+        for zone_name, projected_cap in projected_zone_occupancy.items():
+            max_cap: int = self.network.get_zone(zone_name).max_drones
+            if (
+                zone_name == self.network.end_zone.name
+                or zone_name == self.network.start_zone.name
+            ):
+                continue
+            if projected_cap > max_cap or projected_cap < 0:
+                return False
+
+        projected_connection_occupancy: dict[str, int] = (
+            self.get_projected_connection_trafic(selected_moves)
+        )
+        for connection_name, occupancy in (
+            projected_connection_occupancy.items()
+        ):
+            max_cap = self.network.get_connection(
+                connection_name
+            ).max_link_capacity
+            if occupancy > max_cap:
+                return False
+
+        return True
+
+    def select_moves(
+        self,
+        drones: list[DroneLike],
+        candidates: list[Move],
+        arriving_drones: list[DroneLike],
+    ) -> list[Move]:
+        selected_moves: list[Move] = []
+
+        reference_snapshot = SimulationSnapshot.from_drones(drones)
+
+        for move in candidates:
+            proposed_moves = selected_moves + [move]
+
+            if not self.is_plan_valid(
+                drones,
+                proposed_moves,
+                arriving_drones,
+            ):
+                continue
+
+            projected_snapshot = self.create_projected_snapshot(
+                reference_snapshot,
+                proposed_moves,
+                arriving_drones,
+            )
+
+            if not self.is_next_turn_valid(projected_snapshot):
+                continue
+
+            selected_moves.append(move)
+
+        return selected_moves
+
+    def is_next_turn_valid(
+        self,
+        snapshot: SimulationSnapshot,
+    ) -> bool:
+        projected_state = snapshot.copy()
+
+        next_plan = self.plan_turn(projected_state.drones)
+
+        if not self.is_plan_valid(
+            projected_state.drones,
+            next_plan.moves,
+            [
+                drone
+                for drone in projected_state.drones
+                if drone.is_in_transit()
+            ],
+        ):
+            return False
+
+        projected_state.apply_turn(
+            next_plan,
+            self.network.end_zone,
+        )
+
+        return True
+
+    def create_projected_snapshot(
+        self,
+        reference_snapshot: SimulationSnapshot,
+        selected_moves: list[Move],
+        arriving_drones: list[DroneLike],
+    ) -> SimulationSnapshot:
+        snapshot = reference_snapshot.copy()
+
+        snapshot_by_id = {
+            drone.id: drone
+            for drone in snapshot.drones
+        }
+
+        snapshot_moves: list[Move] = []
+
+        for move in selected_moves:
+            snapshot_drone = snapshot_by_id[move.drone.id]
+
+            snapshot_moves.append(
+                Move(
+                    drone=snapshot_drone,
+                    origin=move.origin,
+                    destination=move.destination,
+                    connection=move.connection,
+                    starts_transit=move.starts_transit,
+                )
+            )
+
+        snapshot_arrivals = [
+            snapshot_by_id[drone.id]
+            for drone in arriving_drones
+        ]
+
+        snapshot.apply_turn(
+            TurnPlan(snapshot_moves),
+            self.network.end_zone,
+        )
+
+        return snapshot
+from dataclasses import dataclass
+from .move import Move
+
+
+@dataclass
+class TurnPlan:
+    moves: list[Move]
+from .simulation import Simulation
+
+
+__all__ = [
+    "Simulation"
+]
+from models import (
+    Network, Drone, DroneState, Transit, DroneSnapshot
+)
+from scheduler import Scheduler, TurnPlan, Path, PathFinder
+from exceptions import ConfigError
+
+
+class Simulation:
+    def __init__(
+        self,
+        network: Network,
+        starting_drones: int,
+    ) -> None:
+        self.network = network
+        self.current_turn = 0
+        self.start_zone = network.start_zone
+        self.end_zone = network.end_zone
+        self.pathfinder = PathFinder(self.network)
+        self.optimum_path: Path | None = self.pathfinder.find_path()
+
+        if self.optimum_path is None:
+            raise ConfigError(
+                "Unable to find a path between start zone and end zone, "
+                "make sure they are linked by at least one path"
+            )
+
+        self.drones: list[Drone] = []
+        for i in range(starting_drones):
+            drone = Drone(i, self.start_zone)
+            drone.path = self.optimum_path
+            self.drones.append(drone)
+
+        self.scheduler = Scheduler(self.network, self.drones)
+
+    def run(self) -> None:
+        while not self.is_finished():
+            self.step()
+        print(f"Simulation finished in {self.current_turn} turns.")
+
+    def step(self) -> None:
+        if self.is_finished():
+            return
+
+        self.current_turn += 1
+
+        arriving_drones: list[Drone] = [
+            drone for drone in self.drones
+            if drone.is_in_transit()
+        ]
+
+        turn_plan: TurnPlan = self.scheduler.schedule_turn()
+
+        for move in turn_plan.moves:
+            move.drone.path_index += 1
+
+            if not move.starts_transit:
+                move.drone.zone = move.destination
+                if move.drone.zone == self.end_zone:
+                    move.drone.state = DroneState.DELIVERED
+                print(
+                    f"D{move.drone.id}-{move.destination.name}",
+                    end=" "
+                )
+
+            else:
+                transit = Transit(
+                    move.connection,
+                    move.origin,
+                    move.destination
+                )
+                move.drone.state = DroneState.IN_TRANSIT
+                move.drone.zone = None
+                move.drone.transit = transit
+                print(
+                    f"D{move.drone.id}-{move.connection.name}",
+                    end=" "
+                )
+
+        for drone in arriving_drones:
+            if drone.transit is None:
+                raise RuntimeError(
+                    f"Drone {drone.id} is in transit without a Transit object"
+                )
+            drone.zone = drone.transit.destination
+            drone.transit = None
+            if drone.zone == self.end_zone:
+                drone.state = DroneState.DELIVERED
+            else:
+                drone.state = DroneState.IN_ZONE
+            print(
+                f"D{drone.id}-{drone.zone.name}",
+                end=" "
+            )
+
+        print("")
+
+    def is_finished(self) -> bool:
+        return all(drone.is_delivered() for drone in self.drones)
+from dataclasses import dataclass
+from models import Drone, DroneSnapshot, TransitSnapshot, DroneState, Zone
+from scheduler import TurnPlan
+
+
+@dataclass
+class SimulationSnapshot:
+    drones: list[DroneSnapshot]
+
+    @classmethod
+    def from_drones(
+        cls,
+        drones: list[Drone],
+    ) -> SimulationSnapshot:
+        return cls([
+            DroneSnapshot.from_drone(drone)
+            for drone in drones
+        ])
+
+    def copy(self) -> SimulationSnapshot:
+        return SimulationSnapshot([
+            DroneSnapshot(
+                id=drone.id,
+                state=drone.state,
+                zone=drone.zone,
+                transit=(
+                    None
+                    if drone.transit is None
+                    else TransitSnapshot(
+                        connection=drone.transit.connection,
+                        origin=drone.transit.origin,
+                        destination=drone.transit.destination,
+                    )
+                ),
+                path=drone.path,
+                path_index=drone.path_index,
+            )
+            for drone in self.drones
+        ])
+
+    def apply_turn(
+        self,
+        turn_plan: TurnPlan,
+        end_zone: Zone,
+    ) -> None:
+        arriving_drones = [
+            drone
+            for drone in self.drones
+            if drone.is_in_transit()
+        ]
+
+        for move in turn_plan.moves:
+            drone = move.drone
+
+            drone.path_index += 1
+
+            if move.starts_transit:
+                drone.state = DroneState.IN_TRANSIT
+                drone.zone = None
+                drone.transit = TransitSnapshot(
+                    connection=move.connection,
+                    origin=move.origin,
+                    destination=move.destination,
+                )
+            else:
+                drone.zone = move.destination
+
+                if drone.zone == end_zone:
+                    drone.state = DroneState.DELIVERED
+
+        for drone in arriving_drones:
+            if drone.transit is None:
+                raise RuntimeError(
+                    f"Drone {drone.id} is in transit without a Transit object"
+                )
+
+            drone.zone = drone.transit.destination
+            drone.transit = None
+
+            if drone.zone == end_zone:
+                drone.state = DroneState.DELIVERED
+            else:
+                drone.state = DroneState.IN_ZONE
