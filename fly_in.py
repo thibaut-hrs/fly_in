@@ -7,7 +7,7 @@ from simulation import Simulation
 if __name__ == "__main__":
     parser = ConfigParser()
     try:
-        parsed_config = parser.parse("maps/easy/01_linear_path.txt")
+        parsed_config = parser.parse("maps/medium/02_circular_loop.txt")
         network: Network = parser.build_network(parsed_config)
         network.print_network()
         print()

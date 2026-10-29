@@ -1,7 +1,7 @@
-
 import pygame
-
 from models import Network, Zone, ZoneType
+import math
+from models import Drone, DroneState
 
 
 class NetworkRenderer:
@@ -22,6 +22,16 @@ class NetworkRenderer:
         ZoneType.PRIORITY: (190, 120, 235),
     }
 
+    DRONE_RADIUS = 9
+    DRONE_COLORS = [
+        (255, 100, 100),
+        (100, 220, 255),
+        (255, 220, 100),
+        (220, 140, 255),
+        (255, 160, 80),
+        (120, 240, 160),
+    ]
+
     def __init__(
         self,
         screen: pygame.Surface,
@@ -33,15 +43,23 @@ class NetworkRenderer:
         self.font = pygame.font.Font(None, 24)
         self.title_font = pygame.font.Font(None, 36)
 
-    def draw(self) -> None:
-        self.screen.fill(self.BACKGROUND_COLOR)
+        self.positions: dict[str, tuple[int, int]] = {}
 
+    def draw(
+        self,
+        drones: list[Drone] | None = None,
+        visual_positions: dict[str, tuple[float, float]] | None = None,
+    ) -> None:
+        self.screen.fill(self.BACKGROUND_COLOR)
         self._draw_title()
 
-        positions = self._get_screen_positions()
+        self.positions = self._get_screen_positions()
 
-        self._draw_connections(positions)
-        self._draw_zones(positions)
+        self._draw_connections(self.positions)
+        self._draw_zones(self.positions)
+
+        if drones is not None:
+            self._draw_drones(drones, visual_positions)
 
     def _draw_title(self) -> None:
         title = self.title_font.render(
@@ -97,6 +115,52 @@ class NetworkRenderer:
                 round(screen_x),
                 round(screen_y),
             )
+
+        return positions
+
+    def get_drone_positions(
+        self,
+        drones: list[Drone],
+    ) -> dict[str, tuple[float, float]]:
+        positions: dict[str, tuple[float, float]] = {}
+
+        for drone in drones:
+            if drone.state == DroneState.IN_TRANSIT:
+                origin = self.positions[drone.transit.origin.name]
+                destination = self.positions[drone.transit.destination.name]
+
+                connection_drones = [
+                    other for other in drones
+                    if other.transit is not None
+                    and other.transit.connection == drone.transit.connection
+                ]
+
+                index = connection_drones.index(drone)
+                count = len(connection_drones)
+                t = (index + 0.5) / count
+
+                x = origin[0] + t * (destination[0] - origin[0])
+                y = origin[1] + t * (destination[1] - origin[1])
+
+            else:
+                zone_drones = [
+                    other for other in drones
+                    if other.state != DroneState.IN_TRANSIT
+                    and other.zone == drone.zone
+                ]
+
+                index = zone_drones.index(drone)
+                count = len(zone_drones)
+                center_x, center_y = self.positions[drone.zone.name]
+
+                if count == 1:
+                    x, y = center_x, center_y
+                else:
+                    angle = 2 * math.pi * index / count
+                    x = center_x + 20 * math.cos(angle)
+                    y = center_y + 20 * math.sin(angle)
+
+            positions[str(drone.id)] = (x, y)
 
         return positions
 
@@ -194,3 +258,33 @@ class NetworkRenderer:
             )
 
             self.screen.blit(label, label_rect)
+
+    def _draw_drones(
+        self,
+        drones: list[Drone],
+        visual_positions: dict[str, tuple[float, float]] | None = None,
+    ) -> None:
+        logical_positions = (
+            visual_positions
+            if visual_positions is not None
+            else self.get_drone_positions(drones)
+        )
+
+        for index, drone in enumerate(drones):
+            x, y = logical_positions[str(drone.id)]
+            x, y = round(x), round(y)
+
+            color = self.DRONE_COLORS[index % len(self.DRONE_COLORS)]
+
+            pygame.draw.circle(
+                self.screen,
+                color,
+                (x, y),
+                self.DRONE_RADIUS,
+            )
+
+            label = self.font.render(str(drone.id), True, self.TEXT_COLOR)
+            self.screen.blit(
+                label,
+                (x + self.DRONE_RADIUS + 3, y - label.get_height() // 2),
+            )
