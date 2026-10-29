@@ -1,5 +1,5 @@
 from models import (
-    Network, Drone, DroneState, Transit, DroneSnapshot
+    Network, Drone, DroneState, Transit
 )
 from scheduler import Scheduler, TurnPlan, Path, PathFinder
 from exceptions import ConfigError

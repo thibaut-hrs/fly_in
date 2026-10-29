@@ -6,6 +6,7 @@ from simulation.snapshot import SimulationSnapshot
 
 DroneLike = Drone | DroneSnapshot
 
+
 class Scheduler:
     def __init__(
         self,
@@ -257,11 +258,6 @@ class Scheduler:
                     starts_transit=move.starts_transit,
                 )
             )
-
-        snapshot_arrivals = [
-            snapshot_by_id[drone.id]
-            for drone in arriving_drones
-        ]
 
         snapshot.apply_turn(
             TurnPlan(snapshot_moves),

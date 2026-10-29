@@ -11,13 +11,13 @@ class SimulationSnapshot:
     def from_drones(
         cls,
         drones: list[Drone],
-    ) -> SimulationSnapshot:
+    ) -> "SimulationSnapshot":
         return cls([
             DroneSnapshot.from_drone(drone)
             for drone in drones
         ])
 
-    def copy(self) -> SimulationSnapshot:
+    def copy(self) -> "SimulationSnapshot":
         return SimulationSnapshot([
             DroneSnapshot(
                 id=drone.id,

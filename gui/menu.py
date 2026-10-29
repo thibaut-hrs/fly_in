@@ -1,5 +1,6 @@
 from pathlib import Path
 import pygame
+from collections.abc import Callable
 
 
 class MapSelectionMenu:
@@ -15,10 +16,16 @@ class MapSelectionMenu:
     SELECTED_COLOR = (55, 115, 160)
     BORDER_COLOR = (85, 100, 125)
 
-    def __init__(self, screen: pygame.Surface, maps_directory: Path) -> None:
+    def __init__(
+        self,
+        screen: pygame.Surface,
+        maps_directory: Path,
+        on_play: Callable[[Path], None]
+    ) -> None:
         """Initialize the map selection menu."""
         self.screen = screen
         self.maps_directory = maps_directory
+        self.on_play = on_play
 
         self.title_font = pygame.font.Font(None, 56)
         self.subtitle_font = pygame.font.Font(None, 28)
@@ -123,7 +130,7 @@ class MapSelectionMenu:
 
         if self.play_button.collidepoint(event.pos):
             if self.selected_map is not None:
-                print(f"Selected map: {self.selected_map}")
+                self.on_play(self.selected_map)
 
     def draw(self) -> None:
         """Draw the complete map selection menu."""
@@ -133,8 +140,6 @@ class MapSelectionMenu:
         self._draw_difficulty_buttons()
         self._draw_map_list()
         self._draw_play_button()
-
-        pygame.display.flip()
 
     def _draw_title(self) -> None:
         """Draw the title and subtitle."""

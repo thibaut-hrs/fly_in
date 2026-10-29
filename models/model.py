@@ -76,7 +76,7 @@ class TransitSnapshot:
     def from_transit(
         cls,
         transit: Transit | None,
-    ) -> TransitSnapshot | None:
+    ) -> "TransitSnapshot | None":
         if transit is None:
             return None
 
@@ -87,13 +87,16 @@ class TransitSnapshot:
         )
 
 
+TransitLike = Transit | TransitSnapshot
+
+
 class Drone:
     def __init__(self, id: int, start_zone: Zone) -> None:
         self.id: int = id
         self.state: DroneState = DroneState.IN_ZONE
         self.zone: Zone | None = start_zone
-        self.transit: Transit | None = None
-        self.path: Path | None = None
+        self.transit: TransitLike | None = None
+        self.path: "Path | None" = None
         self.path_index: int = 0
 
     def is_delivered(self) -> bool:
@@ -109,19 +112,19 @@ class DroneSnapshot(Drone):
         id: int,
         state: DroneState,
         zone: Zone | None,
-        transit: Transit | None,
-        path: Path | None,
+        transit: TransitLike | None,
+        path: "Path | None",
         path_index: int
     ):
-        self.id = id
-        self.state = state
-        self.zone = zone
-        self.transit = transit
-        self.path = path
+        self.id: int = id
+        self.state: DroneState = state
+        self.zone: Zone | None = zone
+        self.transit: TransitLike | None = transit
+        self.path: "Path | None" = path
         self.path_index = path_index
 
     @classmethod
-    def from_drone(cls, drone: Drone) -> DroneSnapshot:
+    def from_drone(cls, drone: Drone) -> "DroneSnapshot":
         return cls(
             id=drone.id,
             state=drone.state,

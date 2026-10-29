@@ -1,13 +1,15 @@
 import pygame
 from pathlib import Path
 from .menu import MapSelectionMenu
+from parser import ConfigParser
+from .network_renderer import NetworkRenderer
 
 
 class App:
     """Main application responsible for the Pygame window and event loop."""
 
-    WINDOW_WIDTH = 1280
-    WINDOW_HEIGHT = 720
+    WINDOW_WIDTH = 1900
+    WINDOW_HEIGHT = 1000
     WINDOW_TITLE = "Fly In - Drone Simulation"
     FPS = 60
 
@@ -26,7 +28,17 @@ class App:
         project_root = Path(__file__).resolve().parent.parent
         maps_directory = project_root / "maps"
 
-        self.menu = MapSelectionMenu(self.screen, maps_directory)
+        self.network = None
+        self.starting_drones = 0
+        self.error_message = None
+
+        self.menu = MapSelectionMenu(
+            self.screen,
+            maps_directory,
+            self._load_selected_map,
+)
+
+        self.renderer: NetworkRenderer | None = None
 
     def run(self) -> None:
         """Run the main application loop."""
@@ -54,9 +66,38 @@ class App:
         pass
 
     def _draw(self) -> None:
-        """Draw the current screen."""
-        self.menu.draw()
+        if self.renderer is not None:
+            self.renderer.draw()
+        else:
+            self.menu.draw()
+
+        pygame.display.flip()
 
     def _quit(self) -> None:
         """Cleanly shut down Pygame."""
         pygame.quit()
+
+    def _load_selected_map(self, map_path: Path) -> None:
+        try:
+            parser = ConfigParser()
+
+            config = parser.parse(str(map_path))
+            network = parser.build_network(config)
+
+            self.network = network
+            self.starting_drones = config.nb_drones
+            self.error_message = None
+
+            self.renderer = NetworkRenderer(self.screen, network)
+
+            print(f"Map loaded: {map_path.name}")
+            print(f"Number of drones: {self.starting_drones}")
+            print(f"Number of zones: {len(network.zones)}")
+            print(f"Number of connections: {len(network.connections)}")
+            print(f"Start zone: {network.start_zone.name}")
+            print(f"End zone: {network.end_zone.name}")
+
+        except Exception as error:
+            self.network = None
+            self.error_message = str(error)
+            print(f"Failed to load map: {error}")
