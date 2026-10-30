@@ -1,24 +1,27 @@
 from models import (
     Network, Drone, DroneState, Transit
 )
-from scheduler import Scheduler, TurnPlan, Path, PathFinder
+from scheduler import Scheduler, TurnPlan, PathFinder
 from exceptions import ConfigError
 
 
 class Simulation:
+    """Advance drones through a network until every drone is delivered."""
+
     def __init__(
         self,
         network: Network,
         starting_drones: int,
     ) -> None:
+        """Create drones, route costs, and a scheduler for one network."""
         self.network = network
         self.current_turn = 0
         self.start_zone = network.start_zone
         self.end_zone = network.end_zone
         self.pathfinder = PathFinder(self.network)
-        self.optimum_path: Path | None = self.pathfinder.find_path()
+        self.remaining_costs = self.pathfinder.find_remaining_costs()
 
-        if self.optimum_path is None:
+        if self.remaining_costs[self.start_zone.name] == float("inf"):
             raise ConfigError(
                 "Unable to find a path between start zone and end zone, "
                 "make sure they are linked by at least one path"
@@ -27,17 +30,22 @@ class Simulation:
         self.drones: list[Drone] = []
         for i in range(starting_drones):
             drone = Drone(i, self.start_zone)
-            drone.path = self.optimum_path
             self.drones.append(drone)
 
-        self.scheduler = Scheduler(self.network, self.drones)
+        self.scheduler = Scheduler(
+            self.network,
+            self.drones,
+            self.remaining_costs,
+        )
 
     def run(self) -> None:
+        """Run turns until every drone reaches the end zone."""
         while not self.is_finished():
             self.step()
         print(f"Simulation finished in {self.current_turn} turns.")
 
     def step(self) -> None:
+        """Compute and apply one simultaneous simulation turn."""
         if self.is_finished():
             return
 
@@ -51,8 +59,6 @@ class Simulation:
         turn_plan: TurnPlan = self.scheduler.schedule_turn()
 
         for move in turn_plan.moves:
-            move.drone.path_index += 1
-
             if not move.starts_transit:
                 move.drone.zone = move.destination
                 if move.drone.zone == self.end_zone:
@@ -95,4 +101,5 @@ class Simulation:
         print("")
 
     def is_finished(self) -> bool:
+        """Return whether every drone has been delivered."""
         return all(drone.is_delivered() for drone in self.drones)

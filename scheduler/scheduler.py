@@ -2,25 +2,38 @@ from .move import Move
 from .turn_plan import TurnPlan
 from models import Drone, Network, DroneState, ZoneType, DroneSnapshot
 from simulation.snapshot import SimulationSnapshot
+from math import inf
+from collections.abc import Sequence
 
 
 DroneLike = Drone | DroneSnapshot
 
 
 class Scheduler:
+    """Choose legal, low-congestion drone movements for each turn."""
+    ROUTE_SLACK = 2
+
     def __init__(
         self,
         network: Network,
         drones: list[Drone],
+        remaining_costs: dict[str, float],
     ) -> None:
+        """Store the network, drones, and precomputed route costs."""
         self.network = network
         self.drones = drones
+        self.remaining_costs = remaining_costs
 
     def plan_turn(
         self,
-        drones: list[DroneLike],
+        drones: Sequence[DroneLike],
+        verify_restricted_arrivals: bool = True,
     ) -> TurnPlan:
-        candidate_moves = self.get_candidate_moves(drones)
+        """Build a legal plan for the supplied drone state."""
+        candidate_moves = self.get_candidate_moves(
+            drones,
+            include_restricted=verify_restricted_arrivals,
+        )
 
         arriving_drones = [
             drone
@@ -32,44 +45,105 @@ class Scheduler:
             drones,
             candidate_moves,
             arriving_drones,
+            verify_restricted_arrivals,
         )
 
         return TurnPlan(planned_moves)
 
     def schedule_turn(self) -> TurnPlan:
+        """Build the next plan for the live simulation drones."""
         return self.plan_turn(self.drones)
 
-    def get_candidate_moves(self, drones: list[DroneLike]) -> list[Move]:
+    def get_candidate_moves(
+        self,
+        drones: Sequence[DroneLike],
+        include_restricted: bool,
+    ) -> list[Move]:
+        """Return every goal-directed move available to the drones."""
         moves: list[Move] = []
 
         for drone in drones:
-
             if drone.state != DroneState.IN_ZONE:
                 continue
 
-            if drone.path is None or drone.zone is None:
+            if drone.zone is None:
                 continue
 
-            if drone.path_index >= len(drone.path.zones) - 1:
-                continue
-
-            next_zone = drone.path.zones[drone.path_index + 1]
-            next_connection = drone.path.connections[drone.path_index]
-            starts_transit = next_zone.zone_type == ZoneType.RESTRICTED
-
-            new_move: Move = Move(
-                drone,
-                drone.zone,
-                next_zone,
-                next_connection,
-                starts_transit
+            moves.extend(
+                self.get_drone_candidates(
+                    drone,
+                    include_restricted,
+                )
             )
-
-            moves.append(new_move)
 
         return moves
 
-    def get_zone_occupancy(self, drones: list[DroneLike]) -> dict[str, int]:
+    def get_drone_candidates(
+        self,
+        drone: DroneLike,
+        include_restricted: bool,
+    ) -> list[Move]:
+        """Return nearby goal-directed choices for one drone.
+
+        A choice must make progress towards the end zone and may be at most
+        two turns longer than the best local choice. This keeps alternatives
+        available without allowing detours or cycles.
+        """
+        if drone.zone is None:
+            return []
+
+        current_distance = self.remaining_costs[drone.zone.name]
+        choices: list[tuple[float, int, str, Move]] = []
+        best_cost = inf
+
+        for connection in self.network.get_connections_from_zone(drone.zone):
+            destination = connection.get_other_zone(drone.zone)
+            remaining_cost = self.remaining_costs[destination.name]
+
+            if (
+                destination.is_blocked()
+                or remaining_cost == inf
+                or remaining_cost >= current_distance
+            ):
+                continue
+
+            starts_transit = destination.zone_type == ZoneType.RESTRICTED
+            if starts_transit and not include_restricted:
+                continue
+
+            route_cost = destination.movement_cost() + remaining_cost
+            best_cost = min(best_cost, route_cost)
+            priority_rank = (
+                0
+                if destination.zone_type == ZoneType.PRIORITY
+                else 1
+            )
+            choices.append(
+                (
+                    route_cost,
+                    priority_rank,
+                    destination.name,
+                    Move(
+                        drone,
+                        drone.zone,
+                        destination,
+                        connection,
+                        starts_transit,
+                    ),
+                )
+            )
+
+        return [
+            move
+            for route_cost, _, _, move in sorted(choices)
+            if route_cost <= best_cost + self.ROUTE_SLACK
+        ]
+
+    def get_zone_occupancy(
+        self,
+        drones: Sequence[DroneLike],
+    ) -> dict[str, int]:
+        """Count drones currently occupying each zone."""
         zone_occupancy: dict[str, int] = {
             zone: 0
             for zone in self.network.zones.keys()
@@ -88,10 +162,11 @@ class Scheduler:
 
     def get_projected_zone_occupancy(
             self,
-            drones: list[DroneLike],
+            drones: Sequence[DroneLike],
             selected_moves: list[Move],
-            arriving_drones: list[Drone]
+            arriving_drones: list[DroneLike]
     ) -> dict[str, int]:
+        """Return zone occupancy after moves and mandatory arrivals."""
         occupancy = self.get_zone_occupancy(drones)
 
         for move in selected_moves:
@@ -101,18 +176,37 @@ class Scheduler:
             if not move.starts_transit:
                 occupancy[move.destination.name] += 1
 
-        for drone in arriving_drones:
-            if drone.transit is None:
-                continue
-
-            occupancy[drone.transit.destination.name] += 1
+        reservations = self.get_zone_reservations(arriving_drones)
+        for zone_name, reserved_drones in reservations.items():
+            occupancy[zone_name] += reserved_drones
 
         return occupancy
+
+    def get_zone_reservations(
+        self,
+        arriving_drones: list[DroneLike],
+    ) -> dict[str, int]:
+        """Count the zone slots reserved by drones arriving this turn.
+
+        A drone in transit cannot wait on its connection. Its destination must
+        therefore keep one slot reserved until its mandatory arrival.
+        """
+        reservations = {
+            zone_name: 0
+            for zone_name in self.network.zones
+        }
+
+        for drone in arriving_drones:
+            if drone.transit is not None:
+                reservations[drone.transit.destination.name] += 1
+
+        return reservations
 
     def get_projected_connection_trafic(
         self,
         selected_moves: list[Move],
     ) -> dict[str, int]:
+        """Count planned crossings on each connection."""
         connection_trafic: dict[str, int] = {
             name: 0
             for name in self.network.connections.keys()
@@ -125,10 +219,11 @@ class Scheduler:
 
     def is_plan_valid(
         self,
-        drones: list[DroneLike],
+        drones: Sequence[DroneLike],
         selected_moves: list[Move],
-        arriving_drones: list[Drone],
+        arriving_drones: list[DroneLike],
     ) -> bool:
+        """Return whether a simultaneous set of moves respects capacities."""
         drone_list: set[DroneLike] = set()
 
         for move in selected_moves:
@@ -174,48 +269,138 @@ class Scheduler:
 
     def select_moves(
         self,
-        drones: list[DroneLike],
+        drones: Sequence[DroneLike],
         candidates: list[Move],
         arriving_drones: list[DroneLike],
+        verify_restricted_arrivals: bool,
     ) -> list[Move]:
+        """Select one valid, best-ranked move for each eligible drone."""
         selected_moves: list[Move] = []
+        zone_occupancy = self.get_zone_occupancy(drones)
 
-        reference_snapshot = SimulationSnapshot.from_drones(drones)
+        for drone in drones:
+            drone_candidates = [
+                move
+                for move in candidates
+                if move.drone.id == drone.id
+            ]
 
-        for move in candidates:
-            proposed_moves = selected_moves + [move]
+            while drone_candidates:
+                move = min(
+                    drone_candidates,
+                    key=lambda candidate: self.get_move_score(
+                        candidate,
+                        zone_occupancy,
+                        selected_moves,
+                    ),
+                )
+                drone_candidates.remove(move)
+                proposed_moves = selected_moves + [move]
 
-            if not self.is_plan_valid(
-                drones,
-                proposed_moves,
-                arriving_drones,
-            ):
-                continue
+                if not self.is_plan_valid(
+                    drones,
+                    proposed_moves,
+                    arriving_drones,
+                ):
+                    continue
 
-            projected_snapshot = self.create_projected_snapshot(
-                reference_snapshot,
-                proposed_moves,
-                arriving_drones,
-            )
+                if (
+                    verify_restricted_arrivals
+                    and self.has_restricted_move(proposed_moves)
+                    and not self.has_valid_next_turn_plan(
+                        drones,
+                        proposed_moves,
+                        arriving_drones,
+                    )
+                ):
+                    continue
 
-            if not self.is_next_turn_valid(projected_snapshot):
-                continue
-
-            selected_moves.append(move)
+                selected_moves.append(move)
+                break
 
         return selected_moves
 
-    def is_next_turn_valid(
+    def get_move_score(
         self,
-        snapshot: SimulationSnapshot,
-    ) -> bool:
-        projected_state = snapshot.copy()
+        move: Move,
+        zone_occupancy: dict[str, int],
+        selected_moves: list[Move],
+    ) -> float:
+        """Rank a legal route by cost and the traffic already using it."""
+        route_cost = (
+            move.destination.movement_cost()
+            + self.remaining_costs[move.destination.name]
+        )
 
-        next_plan = self.plan_turn(projected_state.drones)
+        if move.destination == self.network.end_zone:
+            return route_cost
+
+        zone_capacity = move.destination.max_drones
+        zone_traffic = (
+            zone_occupancy[move.destination.name]
+            + sum(
+                1
+                for selected_move in selected_moves
+                if selected_move.destination == move.destination
+            )
+        ) / zone_capacity
+        link_traffic = sum(
+            1
+            for selected_move in selected_moves
+            if selected_move.connection == move.connection
+        ) / move.connection.max_link_capacity
+        priority_bonus = (
+            0.25
+            if move.destination.zone_type == ZoneType.PRIORITY
+            else 0
+        )
+
+        return route_cost + zone_traffic + link_traffic - priority_bonus
+
+    @staticmethod
+    def has_restricted_move(moves: list[Move]) -> bool:
+        """Return whether a plan starts at least one restricted transit."""
+        return any(move.starts_transit for move in moves)
+
+    def has_valid_next_turn_plan(
+        self,
+        drones: Sequence[DroneLike],
+        selected_moves: list[Move],
+        arriving_drones: list[DroneLike],
+    ) -> bool:
+        """Check once that every newly reserved arrival can land next turn.
+
+        The current plan starts restricted transits. After applying it to a
+        snapshot, those drones become mandatory arrivals on the following
+        turn. A single non-recursive future plan proves that the destination
+        zones can be cleared in time. Restricted moves are intentionally not
+        started in that future plan: their own landing check belongs to the
+        real next turn, not to this feasibility check.
+        """
+        reference_snapshot = SimulationSnapshot.from_drones(drones)
+        projected_state = self.create_projected_snapshot(
+            reference_snapshot,
+            selected_moves,
+            arriving_drones,
+        )
+
+        next_candidates = self.get_candidate_moves(
+            projected_state.drones,
+            include_restricted=False,
+        )
+        next_moves = self.select_feasibility_moves(
+            projected_state.drones,
+            next_candidates,
+            [
+                drone
+                for drone in projected_state.drones
+                if drone.is_in_transit()
+            ],
+        )
 
         if not self.is_plan_valid(
             projected_state.drones,
-            next_plan.moves,
+            next_moves,
             [
                 drone
                 for drone in projected_state.drones
@@ -224,12 +409,32 @@ class Scheduler:
         ):
             return False
 
-        projected_state.apply_turn(
-            next_plan,
-            self.network.end_zone,
-        )
-
         return True
+
+    def select_feasibility_moves(
+        self,
+        drones: Sequence[DroneLike],
+        candidates: list[Move],
+        arriving_drones: list[DroneLike],
+    ) -> list[Move]:
+        """Build one legal future turn without starting new transits.
+
+        This helper has no lookahead of its own. It is used only to prove that
+        the reservations already created for the next turn can be honoured.
+        """
+        selected_moves: list[Move] = []
+
+        for move in candidates:
+            proposed_moves = selected_moves + [move]
+
+            if self.is_plan_valid(
+                drones,
+                proposed_moves,
+                arriving_drones,
+            ):
+                selected_moves.append(move)
+
+        return selected_moves
 
     def create_projected_snapshot(
         self,
@@ -237,6 +442,7 @@ class Scheduler:
         selected_moves: list[Move],
         arriving_drones: list[DroneLike],
     ) -> SimulationSnapshot:
+        """Apply proposed moves to a copy for next-turn validation."""
         snapshot = reference_snapshot.copy()
 
         snapshot_by_id = {

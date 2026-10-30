@@ -7,6 +7,7 @@ DroneLike = Drone | DroneSnapshot
 
 @dataclass
 class Move:
+    """Describe one drone movement selected for a simulation turn."""
     drone: DroneLike
     origin: Zone
     destination: Zone

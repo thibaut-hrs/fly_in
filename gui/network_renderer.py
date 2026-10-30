@@ -2,9 +2,11 @@ import pygame
 from models import Network, Zone, ZoneType
 import math
 from models import Drone, DroneState
+from pathlib import Path
 
 
 class NetworkRenderer:
+    """Draw a network and animate drone positions with Pygame."""
     BACKGROUND_COLOR = (24, 28, 36)
     CONNECTION_COLOR = (115, 125, 140)
     TEXT_COLOR = (240, 240, 240)
@@ -23,34 +25,62 @@ class NetworkRenderer:
     }
 
     DRONE_RADIUS = 9
-    DRONE_COLORS = [
-        (255, 100, 100),
-        (100, 220, 255),
-        (255, 220, 100),
-        (220, 140, 255),
-        (255, 160, 80),
-        (120, 240, 160),
+
+    DRONE_IMAGES = [
+        "drone_red.png",
+        "drone_blue.png",
+        "drone_yellow.png",
+        "drone_purple.png",
+        "drone_orange.png",
+        "drone_green.png",
+        "drone_pink.png",
+        "drone_cyan.png",
     ]
+
+    BG_IMAGES = [
+        "ig_bg_1.png"
+    ]
+
+    DRONE_SIZE = 40
 
     def __init__(
         self,
         screen: pygame.Surface,
         network: Network,
+        map_name: str
     ) -> None:
+        """Initialise drawing assets for one network map."""
         self.screen = screen
         self.network = network
+        self.map_name = map_name
 
         self.font = pygame.font.Font(None, 24)
         self.title_font = pygame.font.Font(None, 36)
 
         self.positions: dict[str, tuple[int, int]] = {}
 
+        images_directory = Path(__file__).resolve().parent / "images"
+
+        self.drone_images = [
+            pygame.transform.smoothscale(
+                pygame.image.load(images_directory / filename).convert_alpha(),
+                (self.DRONE_SIZE, self.DRONE_SIZE),
+            )
+            for filename in self.DRONE_IMAGES
+        ]
+
+        self.background = pygame.transform.scale(
+            pygame.image.load(images_directory / self.BG_IMAGES[0]),
+            (1900, 1000)
+        )
+
     def draw(
         self,
         drones: list[Drone] | None = None,
         visual_positions: dict[str, tuple[float, float]] | None = None,
     ) -> None:
-        self.screen.fill(self.BACKGROUND_COLOR)
+        """Draw the map, its connections, and optional drones."""
+        self.screen.blit(self.background, (0, 0))
         self._draw_title()
 
         self.positions = self._get_screen_positions()
@@ -62,14 +92,16 @@ class NetworkRenderer:
             self._draw_drones(drones, visual_positions)
 
     def _draw_title(self) -> None:
+        """Draw the current map name in the header."""
         title = self.title_font.render(
-            "Network visualization",
+            f"MAP: {self.map_name}",
             True,
             self.TEXT_COLOR,
         )
         self.screen.blit(title, (30, 25))
 
     def _get_screen_positions(self) -> dict[str, tuple[int, int]]:
+        """Scale network coordinates to fit the visible drawing area."""
         screen_width, screen_height = self.screen.get_size()
 
         map_left = self.MAP_PADDING
@@ -122,10 +154,14 @@ class NetworkRenderer:
         self,
         drones: list[Drone],
     ) -> dict[str, tuple[float, float]]:
+        """Return display positions for drones in zones or in transit."""
         positions: dict[str, tuple[float, float]] = {}
 
         for drone in drones:
             if drone.state == DroneState.IN_TRANSIT:
+                if drone.transit is None:
+                    continue
+
                 origin = self.positions[drone.transit.origin.name]
                 destination = self.positions[drone.transit.destination.name]
 
@@ -143,6 +179,9 @@ class NetworkRenderer:
                 y = origin[1] + t * (destination[1] - origin[1])
 
             else:
+                if drone.zone is None:
+                    continue
+
                 zone_drones = [
                     other for other in drones
                     if other.state != DroneState.IN_TRANSIT
@@ -157,8 +196,8 @@ class NetworkRenderer:
                     x, y = center_x, center_y
                 else:
                     angle = 2 * math.pi * index / count
-                    x = center_x + 20 * math.cos(angle)
-                    y = center_y + 20 * math.sin(angle)
+                    x = center_x + 27 * math.cos(angle)
+                    y = center_y + 27 * math.sin(angle)
 
             positions[str(drone.id)] = (x, y)
 
@@ -168,6 +207,7 @@ class NetworkRenderer:
         self,
         positions: dict[str, tuple[int, int]],
     ) -> None:
+        """Draw every connection and its optional capacity label."""
         for connection in self.network.connections.values():
             start = positions[connection.zone_a.name]
             end = positions[connection.zone_b.name]
@@ -199,9 +239,11 @@ class NetworkRenderer:
                 )
 
     def _get_zone_color(self, zone: Zone) -> tuple[int, int, int]:
+        """Return the configured or default colour for a zone."""
         if zone.color:
             try:
-                return pygame.Color(zone.color)[:3]
+                color = pygame.Color(zone.color)
+                return color.r, color.g, color.b
             except ValueError:
                 pass
 
@@ -214,6 +256,7 @@ class NetworkRenderer:
         self,
         positions: dict[str, tuple[int, int]],
     ) -> None:
+        """Draw every zone, its border, and its name."""
         for zone in self.network.zones.values():
             position = positions[zone.name]
             color = self._get_zone_color(zone)
@@ -264,6 +307,7 @@ class NetworkRenderer:
         drones: list[Drone],
         visual_positions: dict[str, tuple[float, float]] | None = None,
     ) -> None:
+        """Draw drone sprites at logical or animated positions."""
         logical_positions = (
             visual_positions
             if visual_positions is not None
@@ -274,14 +318,10 @@ class NetworkRenderer:
             x, y = logical_positions[str(drone.id)]
             x, y = round(x), round(y)
 
-            color = self.DRONE_COLORS[index % len(self.DRONE_COLORS)]
+            image = self.drone_images[index % len(self.drone_images)]
+            image_rect = image.get_rect(center=(x, y))
 
-            pygame.draw.circle(
-                self.screen,
-                color,
-                (x, y),
-                self.DRONE_RADIUS,
-            )
+            self.screen.blit(image, image_rect)
 
             label = self.font.render(str(drone.id), True, self.TEXT_COLOR)
             self.screen.blit(

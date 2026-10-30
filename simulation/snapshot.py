@@ -1,23 +1,27 @@
 from dataclasses import dataclass
 from models import Drone, DroneSnapshot, TransitSnapshot, DroneState, Zone
+from collections.abc import Sequence
 from scheduler import TurnPlan
 
 
 @dataclass
 class SimulationSnapshot:
+    """Hold a copy of drone state for restricted-arrival validation."""
     drones: list[DroneSnapshot]
 
     @classmethod
     def from_drones(
         cls,
-        drones: list[Drone],
+        drones: Sequence[Drone | DroneSnapshot],
     ) -> "SimulationSnapshot":
+        """Create a snapshot from live drones or another snapshot."""
         return cls([
             DroneSnapshot.from_drone(drone)
             for drone in drones
         ])
 
     def copy(self) -> "SimulationSnapshot":
+        """Return an independent copy of this snapshot."""
         return SimulationSnapshot([
             DroneSnapshot(
                 id=drone.id,
@@ -32,8 +36,6 @@ class SimulationSnapshot:
                         destination=drone.transit.destination,
                     )
                 ),
-                path=drone.path,
-                path_index=drone.path_index,
             )
             for drone in self.drones
         ])
@@ -43,6 +45,7 @@ class SimulationSnapshot:
         turn_plan: TurnPlan,
         end_zone: Zone,
     ) -> None:
+        """Apply a validated turn plan to the copied drone states."""
         arriving_drones = [
             drone
             for drone in self.drones
@@ -51,8 +54,6 @@ class SimulationSnapshot:
 
         for move in turn_plan.moves:
             drone = move.drone
-
-            drone.path_index += 1
 
             if move.starts_transit:
                 drone.state = DroneState.IN_TRANSIT

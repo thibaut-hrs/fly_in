@@ -4,6 +4,7 @@ from models import ZoneType
 
 @dataclass
 class ZoneDefinition:
+    """Store parsed zone data before network construction."""
     name: str
     x: int
     y: int
@@ -14,6 +15,7 @@ class ZoneDefinition:
 
 @dataclass
 class ConnectionDefinition:
+    """Store parsed connection data before network construction."""
     name: str
     zone_a_name: str
     zone_b_name: str
@@ -22,6 +24,7 @@ class ConnectionDefinition:
 
 @dataclass
 class ParsedConfig:
+    """Store all validated information read from one map file."""
     nb_drones: int
     start_zone_name: str
     end_zone_name: str

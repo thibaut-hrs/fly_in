@@ -1,5 +1,5 @@
 # Easy Level 1: Simple linear path
-nb_drones: 7
+nb_drones: 15
 
 start_hub: start 0 0 [color=green]
 hub: waypoint1 1 0 [zone=restricted color=orange max_drones=3]

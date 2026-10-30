@@ -4,7 +4,7 @@ from .menu import MapSelectionMenu
 from parser import ConfigParser
 from .network_renderer import NetworkRenderer
 from simulation import Simulation
-import time
+from models import Network
 
 
 class App:
@@ -30,9 +30,9 @@ class App:
         project_root = Path(__file__).resolve().parent.parent
         maps_directory = project_root / "maps"
 
-        self.network = None
+        self.network: Network | None = None
         self.starting_drones = 0
-        self.error_message = None
+        self.error_message: str | None = None
 
         self.menu = MapSelectionMenu(
             self.screen,
@@ -58,9 +58,13 @@ class App:
         self.animation_duration_ms = 600
         self.animation_start_time = 0
 
-        self.animation_start_positions = None
-        self.animation_end_positions = None
-        self.visual_positions = None
+        self.animation_start_positions: (
+            dict[str, tuple[float, float]] | None
+        ) = None
+        self.animation_end_positions: (
+            dict[str, tuple[float, float]] | None
+        ) = None
+        self.visual_positions: dict[str, tuple[float, float]] | None = None
 
     def run(self) -> None:
         """Run the main application loop."""
@@ -75,8 +79,8 @@ class App:
 
         self._quit()
 
-
     def _handle_events(self) -> None:
+        """Handle window, menu, and simulation-control events."""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
@@ -105,6 +109,7 @@ class App:
                     self.simulation_finished = False
 
     def _update(self) -> None:
+        """Advance animation or automatic simulation playback."""
         if self.animation_start_positions is not None:
             self._update_animation()
             return
@@ -122,12 +127,14 @@ class App:
             self.last_turn_time = current_time
 
     def _reset_animation(self) -> None:
+        """Clear all state used to interpolate drone positions."""
         self.animation_start_positions = None
         self.animation_end_positions = None
         self.visual_positions = None
         self.animation_start_time = 0
 
     def _draw(self) -> None:
+        """Draw either the map selector or the active simulation."""
         if self.renderer is None:
             self.menu.draw()
         else:
@@ -143,6 +150,7 @@ class App:
         pygame.display.flip()
 
     def _draw_simulation_controls(self) -> None:
+        """Draw simulation controls and the current turn status."""
         buttons = [
             (self.next_turn_button, "Next turn"),
             (
@@ -196,6 +204,7 @@ class App:
         pygame.quit()
 
     def _load_selected_map(self, map_path: Path) -> None:
+        """Parse a map and create its renderer and simulation."""
         try:
             self._reset_animation()
 
@@ -208,7 +217,12 @@ class App:
             self.starting_drones = config.nb_drones
             self.error_message = None
 
-            self.renderer = NetworkRenderer(self.screen, network)
+            print(map_path)
+            self.renderer = NetworkRenderer(
+                self.screen,
+                network,
+                map_path.stem.replace("_", " ").title()
+            )
 
             print(f"Map loaded: {map_path.name}")
             print(f"Number of drones: {self.starting_drones}")
@@ -229,24 +243,29 @@ class App:
             print(f"Failed to load map: {error}")
 
     def _advance_turn(self) -> None:
+        """Run one simulation turn and start its visual animation."""
         if self.simulation is None or self.simulation_finished:
             return
 
-        # Ne pas lancer un nouveau tour pendant une animation.
+        renderer = self.renderer
+        if renderer is None:
+            return
+
+        # Do not start a new turn while the previous one is animated.
         if self.animation_start_positions is not None:
             return
 
-        # Position visuelle avant le tour.
+        # Record the visual position before the turn.
         self.animation_start_positions = (
-            self.renderer.get_drone_positions(self.simulation.drones)
+            renderer.get_drone_positions(self.simulation.drones)
         )
 
-        # Avancement de la simulation réelle.
+        # Advance the simulation state.
         self.simulation.step()
 
-        # Position logique après le tour.
+        # Record the logical position after the turn.
         self.animation_end_positions = (
-            self.renderer.get_drone_positions(self.simulation.drones)
+            renderer.get_drone_positions(self.simulation.drones)
         )
 
         self.animation_start_time = pygame.time.get_ticks()
@@ -254,24 +273,27 @@ class App:
 
         self.simulation_finished = self.simulation.is_finished()
 
-        print(f"Turn: {self.simulation.current_turn}")
-
         if self.simulation_finished:
             self.auto_playing = False
             print("Simulation finished.")
 
     def _update_animation(self) -> None:
+        """Interpolate drone positions until the current animation ends."""
         if self.animation_start_positions is None:
             return
 
         elapsed = pygame.time.get_ticks() - self.animation_start_time
         progress = min(elapsed / self.animation_duration_ms, 1.0)
 
-        # Ease-in/ease-out : départ et arrivée plus doux.
+        # Ease in and out for smoother departures and arrivals.
         progress = progress * progress * (3 - 2 * progress)
 
         start_positions = self.animation_start_positions
         end_positions = self.animation_end_positions
+
+        if end_positions is None:
+            self._reset_animation()
+            return
 
         self.visual_positions = {}
 

@@ -1,13 +1,9 @@
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING
-
-
-if TYPE_CHECKING:
-    from scheduler import Path
 
 
 class ZoneType(Enum):
+    """Describe the movement rule applied to a zone."""
     NORMAL = 1
     BLOCKED = 2
     RESTRICTED = 3
@@ -15,6 +11,7 @@ class ZoneType(Enum):
 
 
 class DroneState(Enum):
+    """Describe a drone's current position in the simulation."""
     IN_ZONE = 1
     IN_TRANSIT = 2
     DELIVERED = 3
@@ -22,6 +19,7 @@ class DroneState(Enum):
 
 @dataclass
 class Zone:
+    """Represent a named location in the drone network."""
     name: str
     x: int
     y: int
@@ -30,12 +28,15 @@ class Zone:
     max_drones: int
 
     def is_blocked(self) -> bool:
+        """Return whether drones cannot enter this zone."""
         return self.zone_type == ZoneType.BLOCKED
 
     def is_accessible(self) -> bool:
+        """Return whether drones may enter this zone."""
         return self.zone_type != ZoneType.BLOCKED
 
     def movement_cost(self) -> int:
+        """Return the number of turns needed to enter this zone."""
         if self.zone_type == ZoneType.RESTRICTED:
             return 2
         return 1
@@ -43,12 +44,14 @@ class Zone:
 
 @dataclass
 class Connection:
+    """Represent a bidirectional link between two zones."""
     name: str
     zone_a: Zone
     zone_b: Zone
     max_link_capacity: int
 
     def get_other_zone(self, zone: Zone) -> Zone:
+        """Return the endpoint opposite to ``zone``."""
         if zone == self.zone_a:
             return self.zone_b
         elif zone == self.zone_b:
@@ -61,6 +64,7 @@ class Connection:
 
 @dataclass
 class Transit:
+    """Store a drone movement that spans two simulation turns."""
     connection: Connection
     origin: Zone
     destination: Zone
@@ -68,6 +72,7 @@ class Transit:
 
 @dataclass
 class TransitSnapshot:
+    """Store an immutable-style copy of a transit movement."""
     connection: Connection
     origin: Zone
     destination: Zone
@@ -75,8 +80,9 @@ class TransitSnapshot:
     @classmethod
     def from_transit(
         cls,
-        transit: Transit | None,
+        transit: "TransitLike | None",
     ) -> "TransitSnapshot | None":
+        """Create a snapshot from a transit movement when one exists."""
         if transit is None:
             return None
 
@@ -91,51 +97,51 @@ TransitLike = Transit | TransitSnapshot
 
 
 class Drone:
+    """Represent one drone managed by the simulation."""
     def __init__(self, id: int, start_zone: Zone) -> None:
+        """Create a drone positioned in the start zone."""
         self.id: int = id
         self.state: DroneState = DroneState.IN_ZONE
         self.zone: Zone | None = start_zone
         self.transit: TransitLike | None = None
-        self.path: "Path | None" = None
-        self.path_index: int = 0
 
     def is_delivered(self) -> bool:
+        """Return whether the drone has reached the end zone."""
         return self.state == DroneState.DELIVERED
 
     def is_in_transit(self) -> bool:
+        """Return whether the drone is crossing a restricted connection."""
         return self.state == DroneState.IN_TRANSIT
 
 
 class DroneSnapshot(Drone):
+    """Represent a copy of a drone used for future-turn validation."""
     def __init__(
         self,
         id: int,
         state: DroneState,
         zone: Zone | None,
         transit: TransitLike | None,
-        path: "Path | None",
-        path_index: int
     ):
+        """Create a snapshot with an explicit state."""
         self.id: int = id
         self.state: DroneState = state
         self.zone: Zone | None = zone
         self.transit: TransitLike | None = transit
-        self.path: "Path | None" = path
-        self.path_index = path_index
 
     @classmethod
     def from_drone(cls, drone: Drone) -> "DroneSnapshot":
+        """Create a snapshot from a live drone."""
         return cls(
             id=drone.id,
             state=drone.state,
             zone=drone.zone,
             transit=TransitSnapshot.from_transit(drone.transit),
-            path=drone.path,
-            path_index=drone.path_index,
         )
 
 
 class Network:
+    """Store zones, connections, and fast adjacency lookups."""
     def __init__(
             self,
             zones: dict[str, Zone],
@@ -143,6 +149,7 @@ class Network:
             start_zone: Zone,
             end_zone: Zone
     ) -> None:
+        """Create a network from validated zones and connections."""
         self.zones: dict[str, Zone] = zones
         self.connections: dict[str, Connection] = connections
         self.start_zone: Zone = start_zone
@@ -156,6 +163,7 @@ class Network:
             self.adjacency[connection.zone_b.name].append(connection)
 
     def add_zone(self, new_zone: Zone) -> None:
+        """Add a zone and initialise its adjacency list."""
         if self.zones.get(new_zone.name) is not None:
             raise ValueError(
                 f"A zone with the name '{new_zone.name}' already exists"
@@ -165,6 +173,7 @@ class Network:
         self.adjacency[new_zone.name] = []
 
     def add_connection(self, new_connection: Connection) -> None:
+        """Add a connection between two existing zones."""
         if (
             self.zones.get(new_connection.zone_a.name) is None
             or self.zones.get(new_connection.zone_b.name) is None
@@ -184,6 +193,7 @@ class Network:
         self.adjacency[new_connection.zone_b.name].append(new_connection)
 
     def get_zone(self, zone_name: str) -> Zone:
+        """Return a zone by name or raise an informative error."""
         zone: Zone | None = self.zones.get(zone_name)
         if zone is None:
             raise ValueError(f"Can't find zone {zone_name} in the network")
@@ -191,6 +201,7 @@ class Network:
             return zone
 
     def get_connections_from_zone(self, zone: Zone) -> list[Connection]:
+        """Return every connection attached to ``zone``."""
         connections: list[Connection] | None = self.adjacency.get(zone.name)
         if connections is None:
             raise ValueError(f"Can't find zone {zone.name} in the network")
@@ -198,6 +209,7 @@ class Network:
             return connections
 
     def get_connection(self, connection_name: str) -> Connection:
+        """Return a connection by name or raise an informative error."""
         connection: Connection | None = self.connections.get(connection_name)
         if connection is None:
             raise ValueError(
@@ -207,12 +219,15 @@ class Network:
         return connection
 
     def has_zone(self, zone_name: str) -> bool:
+        """Return whether a zone with this name exists."""
         return zone_name in self.zones
 
     def has_connection(self, connection_name: str) -> bool:
+        """Return whether a connection with this name exists."""
         return connection_name in self.connections
 
     def print_network(self) -> None:
+        """Print a human-readable representation of the network."""
         print("    NETWORK    \n")
 
         print("Zones:")
