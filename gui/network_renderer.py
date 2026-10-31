@@ -3,6 +3,7 @@ from models import Network, Zone, ZoneType
 import math
 from models import Drone, DroneState
 from pathlib import Path
+import random
 
 
 class NetworkRenderer:
@@ -27,21 +28,35 @@ class NetworkRenderer:
     DRONE_RADIUS = 9
 
     DRONE_IMAGES = [
-        "drone_red.png",
-        "drone_blue.png",
-        "drone_yellow.png",
-        "drone_purple.png",
-        "drone_orange.png",
+        "drone_dark_blue.png",
         "drone_green.png",
+        "drone_lila.png",
+        "drone_navy.png",
+        "drone_orange.png",
         "drone_pink.png",
-        "drone_cyan.png",
+        "drone_purple.png",
+        "drone_red.png",
+        "drone_sky_blue.png",
+        "drone_yellow.png"
     ]
 
     BG_IMAGES = [
-        "ig_bg_1.png"
+        "ig_bg_1.png",
+        "ig_bg_2.png",
+        "ig_bg_3.png"
     ]
 
-    DRONE_SIZE = 40
+    DRONE_SIZE = 60
+
+    HUB_IMG = "hub.png"
+    RESTRICTED_HUB_IMG = "hub_restricted.png"
+    PRIORITY_HUB_IMG = "hub_priority.png"
+    BLOCKED_HUB_IMG = "hub_blocked.png"
+    START_HUB_IMG = "hub_start.png"
+    END_HUB_IMG = "hub_end.png"
+
+    START_END_hub_size = 120
+    hub_size = 90
 
     def __init__(
         self,
@@ -59,6 +74,21 @@ class NetworkRenderer:
         self.network = network
         self.map_name = map_name
 
+        self.min_x = min(zone.x for zone in network.zones.values())
+        self.max_x = max(zone.x for zone in network.zones.values())
+        self.min_y = min(zone.y for zone in network.zones.values())
+        self.max_y = max(zone.y for zone in network.zones.values())
+
+        self.drone_size = 60
+        self.hub_size = 130
+        self.start_end_hub_size = 160
+
+        self.width = self.max_x - self.min_x
+        if self.width >= 12:
+            self.drone_size = 30
+            self.hub_size = 65
+            self.start_end_hub_size = 80
+
         self.font = pygame.font.Font(None, 24)
         self.title_font = pygame.font.Font(None, 36)
 
@@ -69,14 +99,39 @@ class NetworkRenderer:
         self.drone_images = [
             pygame.transform.smoothscale(
                 pygame.image.load(images_directory / filename).convert_alpha(),
-                (self.DRONE_SIZE, self.DRONE_SIZE),
+                (self.drone_size, self.drone_size),
             )
             for filename in self.DRONE_IMAGES
         ]
 
         self.background = pygame.transform.scale(
-            pygame.image.load(images_directory / self.BG_IMAGES[0]),
-            (1900, 1000)
+            pygame.image.load(
+                images_directory / random.choice(self.BG_IMAGES)), (1900, 1000)
+        )
+
+        self.hub_image = pygame.transform.scale(
+            pygame.image.load(images_directory / self.HUB_IMG),
+            (self.hub_size, self.hub_size)
+        )
+        self.restricted_hub_image = pygame.transform.scale(
+            pygame.image.load(images_directory / self.RESTRICTED_HUB_IMG),
+            (self.hub_size, self.hub_size)
+        )
+        self.blocked_hub_image = pygame.transform.scale(
+            pygame.image.load(images_directory / self.BLOCKED_HUB_IMG),
+            (self.hub_size, self.hub_size)
+        )
+        self.priority_hub_image = pygame.transform.scale(
+            pygame.image.load(images_directory / self.PRIORITY_HUB_IMG),
+            (self.hub_size, self.hub_size)
+        )
+        self.start_hub_image = pygame.transform.scale(
+            pygame.image.load(images_directory / self.START_HUB_IMG),
+            (self.start_end_hub_size, self.start_end_hub_size)
+        )
+        self.end_hub_image = pygame.transform.scale(
+            pygame.image.load(images_directory / self.END_HUB_IMG),
+            (self.start_end_hub_size, self.start_end_hub_size)
         )
 
     def draw(
@@ -126,14 +181,9 @@ class NetworkRenderer:
 
         zones = list(self.network.zones.values())
 
-        min_x = min(zone.x for zone in zones)
-        max_x = max(zone.x for zone in zones)
-        min_y = min(zone.y for zone in zones)
-        max_y = max(zone.y for zone in zones)
-
         # Avoid division by zero if all zones share one coordinate.
-        x_range = max(max_x - min_x, 1)
-        y_range = max(max_y - min_y, 1)
+        x_range = max(self.max_x - self.min_x, 1)
+        y_range = max(self.max_y - self.min_y, 1)
 
         usable_width = max(map_width - 2 * self.NODE_RADIUS, 1)
         usable_height = max(map_height - 2 * self.NODE_RADIUS, 1)
@@ -144,8 +194,8 @@ class NetworkRenderer:
             usable_height / y_range,
         )
 
-        graph_width = (max_x - min_x) * scale
-        graph_height = (max_y - min_y) * scale
+        graph_width = (self.max_x - self.min_x) * scale
+        graph_height = (self.max_y - self.min_y) * scale
 
         offset_x = map_left + (map_width - graph_width) / 2
         offset_y = map_top + (map_height - graph_height) / 2
@@ -153,10 +203,10 @@ class NetworkRenderer:
         positions: dict[str, tuple[int, int]] = {}
 
         for zone in zones:
-            screen_x = offset_x + (zone.x - min_x) * scale
+            screen_x = offset_x + (zone.x - self.min_x) * scale
 
             # Invert Y because screen coordinates increase downward.
-            screen_y = offset_y + (max_y - zone.y) * scale
+            screen_y = offset_y + (self.max_y - zone.y) * scale
 
             positions[zone.name] = (
                 round(screen_x),
@@ -297,31 +347,32 @@ class NetworkRenderer:
             position = positions[zone.name]
             color = self._get_zone_color(zone)
 
-            pygame.draw.circle(
-                self.screen,
-                color,
-                position,
-                self.NODE_RADIUS,
-            )
+            if (
+                zone != self.network.start_zone
+                and zone != self.network.end_zone
+            ):
+                if zone.zone_type == ZoneType.RESTRICTED:
+                    image = self.restricted_hub_image.copy()
+                elif zone.zone_type == ZoneType.BLOCKED:
+                    image = self.blocked_hub_image.copy()
+                elif zone.zone_type == ZoneType.PRIORITY:
+                    image = self.priority_hub_image.copy()
+                else:
+                    image = self.hub_image.copy()
 
-            # Highlight start and end zones with distinct borders.
-            if zone == self.network.start_zone:
-                border_color = self.START_COLOR
-                border_width = 5
-            elif zone == self.network.end_zone:
-                border_color = self.END_COLOR
-                border_width = 5
+                pixelarray = pygame.PixelArray(image)
+                pixelarray.replace((255, 0, 0), color, distance=0.2)
+                del pixelarray
+
             else:
-                border_color = self.TEXT_COLOR
-                border_width = 2
+                if zone == self.network.start_zone:
+                    image = self.start_hub_image
+                else:
+                    image = self.end_hub_image
 
-            pygame.draw.circle(
-                self.screen,
-                border_color,
-                position,
-                self.NODE_RADIUS,
-                width=border_width,
-            )
+            image_rect = image.get_rect(center=position)
+
+            self.screen.blit(image, image_rect)
 
             label = self.font.render(
                 zone.name,
@@ -332,7 +383,9 @@ class NetworkRenderer:
             label_rect = label.get_rect(
                 midtop=(
                     position[0],
-                    position[1] + self.NODE_RADIUS + 5,
+                    position[1] + self.NODE_RADIUS + (
+                        45 if self.width < 12 else 15
+                    ),
                 )
             )
 
@@ -360,6 +413,7 @@ class NetworkRenderer:
             x, y = round(x), round(y)
 
             image = self.drone_images[index % len(self.drone_images)]
+
             image_rect = image.get_rect(center=(x, y))
 
             self.screen.blit(image, image_rect)

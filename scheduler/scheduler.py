@@ -409,7 +409,6 @@ class Scheduler:
                     and not self.has_valid_next_turn_plan(
                         drones,
                         proposed_moves,
-                        arriving_drones,
                     )
                 ):
                     continue
@@ -475,7 +474,6 @@ class Scheduler:
         self,
         drones: Sequence[DroneLike],
         selected_moves: list[Move],
-        arriving_drones: list[DroneLike],
     ) -> bool:
         """Check once that every newly reserved arrival can land next turn.
 
