@@ -10,7 +10,13 @@ class Path:
         connections: list[Connection],
         cost: int,
     ) -> None:
-        """Create a path from ordered zones and connections."""
+        """Create a path from ordered zones and connections.
+        Args:
+            zones (list[Zone]): Zones that make up the network or path.
+            connections (list[Connection]): Connections that make up
+                the network or path.
+            cost (int): Total movement cost of the path.
+        """
         self.zones = zones
         self.connections = connections
         self.cost = cost

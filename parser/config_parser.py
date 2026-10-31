@@ -15,7 +15,14 @@ class ConfigParser:
     """Parse Fly In map files and construct their network objects."""
 
     def parse(self, filename: str) -> ParsedConfig:
-        """Read, validate, and return the configuration in ``filename``."""
+        """Read, validate, and return the configuration in ``filename``.
+        Args:
+            filename (str): Path to the map configuration file.
+
+        Returns:
+            ParsedConfig: Read, validate, and return the configuration
+                in ``filename``.
+        """
         with open(filename) as f:
             lines: list[str] = f.readlines()
             section: ParserSection = ParserSection.HEADER
@@ -116,7 +123,14 @@ class ConfigParser:
         )
 
     def _parse_nb_drones(self, line: str, line_number: int) -> int:
-        """Parse the mandatory positive drone count."""
+        """Parse the mandatory positive drone count.
+        Args:
+            line (str): Raw configuration line to parse.
+            line_number (int): Line number used in parsing error messages.
+
+        Returns:
+            int: the mandatory positive drone count.
+        """
         parts: list[str] = line.split(":", 1)
         value_str: str = parts[1].strip()
 
@@ -142,7 +156,15 @@ class ConfigParser:
         self, line: str,
         line_number: int
     ) -> ZoneDefinition:
-        """Parse a start or end hub definition."""
+        """Parse a start or end hub definition.
+
+        Args:
+            line (str): Raw configuration line to parse.
+            line_number (int): Line number used in parsing error messages.
+
+        Returns:
+            ZoneDefinition: a start or end hub definition.
+        """
         parts: list[str] = line.split(":", 1)
         raw_args: str = parts[1].strip()
 
@@ -195,7 +217,14 @@ class ConfigParser:
         return hub
 
     def _parse_hub(self, line: str, line_number: int) -> ZoneDefinition:
-        """Parse a standard hub definition and its metadata."""
+        """Parse a standard hub definition and its metadata.
+        Args:
+            line (str): Raw configuration line to parse.
+            line_number (int): Line number used in parsing error messages.
+
+        Returns:
+            ZoneDefinition: a standard hub definition and its metadata.
+        """
         parts: list[str] = line.split(":", 1)
         raw_args: str = parts[1].strip()
 
@@ -321,7 +350,14 @@ class ConfigParser:
         self, line: str,
         line_number: int
     ) -> ConnectionDefinition:
-        """Parse a bidirectional connection and its capacity."""
+        """Parse a bidirectional connection and its capacity.
+        Args:
+            line (str): Raw configuration line to parse.
+            line_number (int): Line number used in parsing error messages.
+
+        Returns:
+            ConnectionDefinition: a bidirectional connection and its capacity.
+        """
         parts: list[str] = line.split(":", 1)
         raw_args: str = parts[1].strip()
 
@@ -380,7 +416,14 @@ class ConfigParser:
         return connection
 
     def build_network(self, config: ParsedConfig) -> Network:
-        """Build a validated network from parsed map definitions."""
+        """Build a validated network from parsed map definitions.
+        Args:
+            config (ParsedConfig): Parsed configuration used
+                to build the network.
+
+        Returns:
+            Network: a validated network from parsed map definitions.
+        """
         resolved_zones: dict[str, Zone] = {}
         resolved_connections: dict[str, Connection] = {}
         zones_coordinates: dict[tuple[int, int], Zone] = {}

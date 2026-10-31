@@ -204,7 +204,10 @@ class App:
         pygame.quit()
 
     def _load_selected_map(self, map_path: Path) -> None:
-        """Parse a map and create its renderer and simulation."""
+        """Parse a map and create its renderer and simulation.
+        Args:
+        map_path (Path): Path to the selected map file.
+        """
         try:
             self._reset_animation()
 

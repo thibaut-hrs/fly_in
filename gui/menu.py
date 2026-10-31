@@ -22,7 +22,15 @@ class MapSelectionMenu:
         maps_directory: Path,
         on_play: Callable[[Path], None]
     ) -> None:
-        """Initialize the map selection menu."""
+        """Initialize the map selection menu.
+        Args:
+        screen (pygame.Surface): Pygame surface used for rendering.
+        maps_directory (Path): Directory containing map files grouped
+            by difficulty.
+        on_play (Callable[[Path], None]): Callback invoked when the user
+            starts the selected map.
+        """
+
         self.screen = screen
         self.maps_directory = maps_directory
         self.on_play = on_play
@@ -44,7 +52,11 @@ class MapSelectionMenu:
         self._create_layout()
 
     def _load_maps(self) -> dict[str, list[Path]]:
-        """Discover available maps in the difficulty directories."""
+        """Discover available maps in the difficulty directories.
+        Returns:
+            dict[str, list[Path]]: Discover available maps in the
+                difficulty directories.
+        """
         maps: dict[str, list[Path]] = {}
 
         for difficulty in self.DIFFICULTIES:
@@ -112,7 +124,10 @@ class MapSelectionMenu:
             )
 
     def handle_event(self, event: pygame.event.Event) -> None:
-        """Handle events relevant to the menu."""
+        """Handle events relevant to the menu.
+        Args:
+            event (pygame.event.Event): Pygame event to process.
+        """
         if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
             return
 

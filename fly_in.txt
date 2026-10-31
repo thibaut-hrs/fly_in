@@ -1,5 +1,8 @@
 class ConfigError(Exception):
+    """Raise when an input map does not respect the expected format."""
+
     def __init__(self,  message: str = "Unknown config error") -> None:
+        """Create an error with a clear explanation for the user."""
         super().__init__(message)
 from .exceptions import ConfigError
 
@@ -8,13 +11,17 @@ __all__ = ["ConfigError"]
 import pygame
 from pathlib import Path
 from .menu import MapSelectionMenu
+from parser import ConfigParser
+from .network_renderer import NetworkRenderer
+from simulation import Simulation
+from models import Network
 
 
 class App:
     """Main application responsible for the Pygame window and event loop."""
 
-    WINDOW_WIDTH = 1280
-    WINDOW_HEIGHT = 720
+    WINDOW_WIDTH = 1900
+    WINDOW_HEIGHT = 1000
     WINDOW_TITLE = "Fly In - Drone Simulation"
     FPS = 60
 
@@ -33,7 +40,41 @@ class App:
         project_root = Path(__file__).resolve().parent.parent
         maps_directory = project_root / "maps"
 
-        self.menu = MapSelectionMenu(self.screen, maps_directory)
+        self.network: Network | None = None
+        self.starting_drones = 0
+        self.error_message: str | None = None
+
+        self.menu = MapSelectionMenu(
+            self.screen,
+            maps_directory,
+            self._load_selected_map,
+        )
+
+        self.renderer: NetworkRenderer | None = None
+
+        self.simulation: Simulation | None = None
+        self.simulation_finished = False
+
+        self.auto_playing = False
+        self.turn_interval_ms = 1000
+        self.last_turn_time = 0
+
+        self.control_font = pygame.font.Font(None, 28)
+
+        self.next_turn_button = pygame.Rect(30, 900, 150, 40)
+        self.play_pause_button = pygame.Rect(195, 900, 150, 40)
+        self.menu_button = pygame.Rect(360, 900, 120, 40)
+
+        self.animation_duration_ms = 600
+        self.animation_start_time = 0
+
+        self.animation_start_positions: (
+            dict[str, tuple[float, float]] | None
+        ) = None
+        self.animation_end_positions: (
+            dict[str, tuple[float, float]] | None
+        ) = None
+        self.visual_positions: dict[str, tuple[float, float]] | None = None
 
     def run(self) -> None:
         """Run the main application loop."""
@@ -49,24 +90,235 @@ class App:
         self._quit()
 
     def _handle_events(self) -> None:
-        """Process Pygame events."""
+        """Handle window, menu, and simulation-control events."""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
-            else:
+
+            elif self.renderer is None:
+                self.auto_playing = False
+                self.renderer = None
+                self.simulation = None
+                self.simulation_finished = False
+                self._reset_animation()
                 self.menu.handle_event(event)
 
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if self.next_turn_button.collidepoint(event.pos):
+                    self._advance_turn()
+
+                elif self.play_pause_button.collidepoint(event.pos):
+                    if not self.simulation_finished:
+                        self.auto_playing = not self.auto_playing
+                        self.last_turn_time = pygame.time.get_ticks()
+
+                elif self.menu_button.collidepoint(event.pos):
+                    self.auto_playing = False
+                    self.renderer = None
+                    self.simulation = None
+                    self.simulation_finished = False
+
     def _update(self) -> None:
-        """Update the application state."""
-        pass
+        """Advance animation or automatic simulation playback."""
+        if self.animation_start_positions is not None:
+            self._update_animation()
+            return
+
+        if not self.auto_playing:
+            return
+
+        if self.simulation_finished:
+            self.renderer = None
+
+        current_time = pygame.time.get_ticks()
+
+        if current_time - self.last_turn_time >= self.turn_interval_ms:
+            self._advance_turn()
+            self.last_turn_time = current_time
+
+    def _reset_animation(self) -> None:
+        """Clear all state used to interpolate drone positions."""
+        self.animation_start_positions = None
+        self.animation_end_positions = None
+        self.visual_positions = None
+        self.animation_start_time = 0
 
     def _draw(self) -> None:
-        """Draw the current screen."""
-        self.menu.draw()
+        """Draw either the map selector or the active simulation."""
+        if self.renderer is None:
+            self.menu.draw()
+        else:
+            drones = self.simulation.drones if self.simulation else []
+
+            self.renderer.draw(
+                drones,
+                self.visual_positions,
+            )
+
+            self._draw_simulation_controls()
+
+        pygame.display.flip()
+
+    def _draw_simulation_controls(self) -> None:
+        """Draw simulation controls and the current turn status."""
+        buttons = [
+            (self.next_turn_button, "Next turn"),
+            (
+                self.play_pause_button,
+                "Pause" if self.auto_playing else "Play",
+            ),
+            (self.menu_button, "Menu"),
+        ]
+
+        for rect, label in buttons:
+            pygame.draw.rect(
+                self.screen,
+                (55, 65, 80),
+                rect,
+                border_radius=6,
+            )
+
+            pygame.draw.rect(
+                self.screen,
+                (180, 190, 205),
+                rect,
+                width=2,
+                border_radius=6,
+            )
+
+            text = self.control_font.render(
+                label,
+                True,
+                (245, 245, 245),
+            )
+
+            self.screen.blit(text, text.get_rect(center=rect.center))
+
+        if self.simulation is not None:
+            status = (
+                f"Finished ({self.simulation.current_turn} Turns)"
+                if self.simulation_finished
+                else f"Turn: {self.simulation.current_turn}"
+            )
+
+            status_text = self.control_font.render(
+                status,
+                True,
+                (245, 245, 245),
+            )
+
+            self.screen.blit(status_text, (520, 910))
 
     def _quit(self) -> None:
         """Cleanly shut down Pygame."""
         pygame.quit()
+
+    def _load_selected_map(self, map_path: Path) -> None:
+        """Parse a map and create its renderer and simulation."""
+        try:
+            self._reset_animation()
+
+            parser = ConfigParser()
+
+            config = parser.parse(str(map_path))
+            network = parser.build_network(config)
+
+            self.network = network
+            self.starting_drones = config.nb_drones
+            self.error_message = None
+
+            print(map_path)
+            self.renderer = NetworkRenderer(
+                self.screen,
+                network,
+                map_path.stem.replace("_", " ").title()
+            )
+
+            print(f"Map loaded: {map_path.name}")
+            print(f"Number of drones: {self.starting_drones}")
+            print(f"Number of zones: {len(network.zones)}")
+            print(f"Number of connections: {len(network.connections)}")
+            print(f"Start zone: {network.start_zone.name}")
+            print(f"End zone: {network.end_zone.name}")
+
+            self.simulation = Simulation(
+                network,
+                config.nb_drones,
+            )
+            self.simulation_finished = self.simulation.is_finished()
+
+        except Exception as error:
+            self.network = None
+            self.error_message = str(error)
+            print(f"Failed to load map: {error}")
+
+    def _advance_turn(self) -> None:
+        """Run one simulation turn and start its visual animation."""
+        if self.simulation is None or self.simulation_finished:
+            return
+
+        renderer = self.renderer
+        if renderer is None:
+            return
+
+        # Do not start a new turn while the previous one is animated.
+        if self.animation_start_positions is not None:
+            return
+
+        # Record the visual position before the turn.
+        self.animation_start_positions = (
+            renderer.get_drone_positions(self.simulation.drones)
+        )
+
+        # Advance the simulation state.
+        self.simulation.step()
+
+        # Record the logical position after the turn.
+        self.animation_end_positions = (
+            renderer.get_drone_positions(self.simulation.drones)
+        )
+
+        self.animation_start_time = pygame.time.get_ticks()
+        self.visual_positions = self.animation_start_positions
+
+        self.simulation_finished = self.simulation.is_finished()
+
+        if self.simulation_finished:
+            self.auto_playing = False
+            print("Simulation finished.")
+
+    def _update_animation(self) -> None:
+        """Interpolate drone positions until the current animation ends."""
+        if self.animation_start_positions is None:
+            return
+
+        elapsed = pygame.time.get_ticks() - self.animation_start_time
+        progress = min(elapsed / self.animation_duration_ms, 1.0)
+
+        # Ease in and out for smoother departures and arrivals.
+        progress = progress * progress * (3 - 2 * progress)
+
+        start_positions = self.animation_start_positions
+        end_positions = self.animation_end_positions
+
+        if end_positions is None:
+            self._reset_animation()
+            return
+
+        self.visual_positions = {}
+
+        for drone_id, end in end_positions.items():
+            start = start_positions.get(drone_id, end)
+
+            x = start[0] + progress * (end[0] - start[0])
+            y = start[1] + progress * (end[1] - start[1])
+
+            self.visual_positions[drone_id] = (x, y)
+
+        if elapsed >= self.animation_duration_ms:
+            self.visual_positions = end_positions
+            self.animation_start_positions = None
+            self.animation_end_positions = None
 from .app import App
 
 
@@ -80,6 +332,7 @@ if __name__ == "__main__":
     main()
 from pathlib import Path
 import pygame
+from collections.abc import Callable
 
 
 class MapSelectionMenu:
@@ -95,10 +348,16 @@ class MapSelectionMenu:
     SELECTED_COLOR = (55, 115, 160)
     BORDER_COLOR = (85, 100, 125)
 
-    def __init__(self, screen: pygame.Surface, maps_directory: Path) -> None:
+    def __init__(
+        self,
+        screen: pygame.Surface,
+        maps_directory: Path,
+        on_play: Callable[[Path], None]
+    ) -> None:
         """Initialize the map selection menu."""
         self.screen = screen
         self.maps_directory = maps_directory
+        self.on_play = on_play
 
         self.title_font = pygame.font.Font(None, 56)
         self.subtitle_font = pygame.font.Font(None, 28)
@@ -203,7 +462,7 @@ class MapSelectionMenu:
 
         if self.play_button.collidepoint(event.pos):
             if self.selected_map is not None:
-                print(f"Selected map: {self.selected_map}")
+                self.on_play(self.selected_map)
 
     def draw(self) -> None:
         """Draw the complete map selection menu."""
@@ -213,8 +472,6 @@ class MapSelectionMenu:
         self._draw_difficulty_buttons()
         self._draw_map_list()
         self._draw_play_button()
-
-        pygame.display.flip()
 
     def _draw_title(self) -> None:
         """Draw the title and subtitle."""
@@ -325,6 +582,336 @@ class MapSelectionMenu:
             text,
             text.get_rect(center=self.play_button.center),
         )
+import pygame
+from models import Network, Zone, ZoneType
+import math
+from models import Drone, DroneState
+from pathlib import Path
+
+
+class NetworkRenderer:
+    """Draw a network and animate drone positions with Pygame."""
+    BACKGROUND_COLOR = (24, 28, 36)
+    CONNECTION_COLOR = (115, 125, 140)
+    TEXT_COLOR = (240, 240, 240)
+    START_COLOR = (70, 200, 120)
+    END_COLOR = (245, 190, 70)
+
+    NODE_RADIUS = 22
+    MAP_PADDING = 60
+    HEADER_HEIGHT = 70
+
+    ZONE_TYPE_COLORS = {
+        ZoneType.NORMAL: (90, 155, 235),
+        ZoneType.BLOCKED: (100, 100, 100),
+        ZoneType.RESTRICTED: (225, 100, 100),
+        ZoneType.PRIORITY: (190, 120, 235),
+    }
+
+    DRONE_RADIUS = 9
+
+    DRONE_IMAGES = [
+        "drone_red.png",
+        "drone_blue.png",
+        "drone_yellow.png",
+        "drone_purple.png",
+        "drone_orange.png",
+        "drone_green.png",
+        "drone_pink.png",
+        "drone_cyan.png",
+    ]
+
+    BG_IMAGES = [
+        "ig_bg_1.png"
+    ]
+
+    DRONE_SIZE = 40
+
+    def __init__(
+        self,
+        screen: pygame.Surface,
+        network: Network,
+        map_name: str
+    ) -> None:
+        """Initialise drawing assets for one network map."""
+        self.screen = screen
+        self.network = network
+        self.map_name = map_name
+
+        self.font = pygame.font.Font(None, 24)
+        self.title_font = pygame.font.Font(None, 36)
+
+        self.positions: dict[str, tuple[int, int]] = {}
+
+        images_directory = Path(__file__).resolve().parent / "images"
+
+        self.drone_images = [
+            pygame.transform.smoothscale(
+                pygame.image.load(images_directory / filename).convert_alpha(),
+                (self.DRONE_SIZE, self.DRONE_SIZE),
+            )
+            for filename in self.DRONE_IMAGES
+        ]
+
+        self.background = pygame.transform.scale(
+            pygame.image.load(images_directory / self.BG_IMAGES[0]),
+            (1900, 1000)
+        )
+
+    def draw(
+        self,
+        drones: list[Drone] | None = None,
+        visual_positions: dict[str, tuple[float, float]] | None = None,
+    ) -> None:
+        """Draw the map, its connections, and optional drones."""
+        self.screen.blit(self.background, (0, 0))
+        self._draw_title()
+
+        self.positions = self._get_screen_positions()
+
+        self._draw_connections(self.positions)
+        self._draw_zones(self.positions)
+
+        if drones is not None:
+            self._draw_drones(drones, visual_positions)
+
+    def _draw_title(self) -> None:
+        """Draw the current map name in the header."""
+        title = self.title_font.render(
+            f"MAP: {self.map_name}",
+            True,
+            self.TEXT_COLOR,
+        )
+        self.screen.blit(title, (30, 25))
+
+    def _get_screen_positions(self) -> dict[str, tuple[int, int]]:
+        """Scale network coordinates to fit the visible drawing area."""
+        screen_width, screen_height = self.screen.get_size()
+
+        map_left = self.MAP_PADDING
+        map_top = self.HEADER_HEIGHT + self.MAP_PADDING
+        map_width = screen_width - 2 * self.MAP_PADDING
+        map_height = screen_height - map_top - self.MAP_PADDING
+
+        zones = list(self.network.zones.values())
+
+        min_x = min(zone.x for zone in zones)
+        max_x = max(zone.x for zone in zones)
+        min_y = min(zone.y for zone in zones)
+        max_y = max(zone.y for zone in zones)
+
+        # Avoid division by zero if all zones share one coordinate.
+        x_range = max(max_x - min_x, 1)
+        y_range = max(max_y - min_y, 1)
+
+        usable_width = max(map_width - 2 * self.NODE_RADIUS, 1)
+        usable_height = max(map_height - 2 * self.NODE_RADIUS, 1)
+
+        # Keep the same scale on both axes to preserve proportions.
+        scale = min(
+            usable_width / x_range,
+            usable_height / y_range,
+        )
+
+        graph_width = (max_x - min_x) * scale
+        graph_height = (max_y - min_y) * scale
+
+        offset_x = map_left + (map_width - graph_width) / 2
+        offset_y = map_top + (map_height - graph_height) / 2
+
+        positions: dict[str, tuple[int, int]] = {}
+
+        for zone in zones:
+            screen_x = offset_x + (zone.x - min_x) * scale
+
+            # Invert Y because screen coordinates increase downward.
+            screen_y = offset_y + (max_y - zone.y) * scale
+
+            positions[zone.name] = (
+                round(screen_x),
+                round(screen_y),
+            )
+
+        return positions
+
+    def get_drone_positions(
+        self,
+        drones: list[Drone],
+    ) -> dict[str, tuple[float, float]]:
+        """Return display positions for drones in zones or in transit."""
+        positions: dict[str, tuple[float, float]] = {}
+
+        for drone in drones:
+            if drone.state == DroneState.IN_TRANSIT:
+                if drone.transit is None:
+                    continue
+
+                origin = self.positions[drone.transit.origin.name]
+                destination = self.positions[drone.transit.destination.name]
+
+                connection_drones = [
+                    other for other in drones
+                    if other.transit is not None
+                    and other.transit.connection == drone.transit.connection
+                ]
+
+                index = connection_drones.index(drone)
+                count = len(connection_drones)
+                t = (index + 0.5) / count
+
+                x = origin[0] + t * (destination[0] - origin[0])
+                y = origin[1] + t * (destination[1] - origin[1])
+
+            else:
+                if drone.zone is None:
+                    continue
+
+                zone_drones = [
+                    other for other in drones
+                    if other.state != DroneState.IN_TRANSIT
+                    and other.zone == drone.zone
+                ]
+
+                index = zone_drones.index(drone)
+                count = len(zone_drones)
+                center_x, center_y = self.positions[drone.zone.name]
+
+                if count == 1:
+                    x, y = center_x, center_y
+                else:
+                    angle = 2 * math.pi * index / count
+                    x = center_x + 27 * math.cos(angle)
+                    y = center_y + 27 * math.sin(angle)
+
+            positions[str(drone.id)] = (x, y)
+
+        return positions
+
+    def _draw_connections(
+        self,
+        positions: dict[str, tuple[int, int]],
+    ) -> None:
+        """Draw every connection and its optional capacity label."""
+        for connection in self.network.connections.values():
+            start = positions[connection.zone_a.name]
+            end = positions[connection.zone_b.name]
+
+            pygame.draw.line(
+                self.screen,
+                self.CONNECTION_COLOR,
+                start,
+                end,
+                width=3,
+            )
+
+            # Show the capacity when it is greater than one.
+            if connection.max_link_capacity > 1:
+                midpoint = (
+                    (start[0] + end[0]) // 2,
+                    (start[1] + end[1]) // 2,
+                )
+
+                capacity_text = self.font.render(
+                    str(connection.max_link_capacity),
+                    True,
+                    self.TEXT_COLOR,
+                )
+
+                self.screen.blit(
+                    capacity_text,
+                    (midpoint[0] + 5, midpoint[1] + 5),
+                )
+
+    def _get_zone_color(self, zone: Zone) -> tuple[int, int, int]:
+        """Return the configured or default colour for a zone."""
+        if zone.color:
+            try:
+                color = pygame.Color(zone.color)
+                return color.r, color.g, color.b
+            except ValueError:
+                pass
+
+        return self.ZONE_TYPE_COLORS.get(
+            zone.zone_type,
+            self.ZONE_TYPE_COLORS[ZoneType.NORMAL],
+        )
+
+    def _draw_zones(
+        self,
+        positions: dict[str, tuple[int, int]],
+    ) -> None:
+        """Draw every zone, its border, and its name."""
+        for zone in self.network.zones.values():
+            position = positions[zone.name]
+            color = self._get_zone_color(zone)
+
+            pygame.draw.circle(
+                self.screen,
+                color,
+                position,
+                self.NODE_RADIUS,
+            )
+
+            # Highlight start and end zones with distinct borders.
+            if zone == self.network.start_zone:
+                border_color = self.START_COLOR
+                border_width = 5
+            elif zone == self.network.end_zone:
+                border_color = self.END_COLOR
+                border_width = 5
+            else:
+                border_color = self.TEXT_COLOR
+                border_width = 2
+
+            pygame.draw.circle(
+                self.screen,
+                border_color,
+                position,
+                self.NODE_RADIUS,
+                width=border_width,
+            )
+
+            label = self.font.render(
+                zone.name,
+                True,
+                self.TEXT_COLOR,
+            )
+
+            label_rect = label.get_rect(
+                midtop=(
+                    position[0],
+                    position[1] + self.NODE_RADIUS + 5,
+                )
+            )
+
+            self.screen.blit(label, label_rect)
+
+    def _draw_drones(
+        self,
+        drones: list[Drone],
+        visual_positions: dict[str, tuple[float, float]] | None = None,
+    ) -> None:
+        """Draw drone sprites at logical or animated positions."""
+        logical_positions = (
+            visual_positions
+            if visual_positions is not None
+            else self.get_drone_positions(drones)
+        )
+
+        for index, drone in enumerate(drones):
+            x, y = logical_positions[str(drone.id)]
+            x, y = round(x), round(y)
+
+            image = self.drone_images[index % len(self.drone_images)]
+            image_rect = image.get_rect(center=(x, y))
+
+            self.screen.blit(image, image_rect)
+
+            label = self.font.render(str(drone.id), True, self.TEXT_COLOR)
+            self.screen.blit(
+                label,
+                (x + self.DRONE_RADIUS + 3, y - label.get_height() // 2),
+            )
 from .model import (
     ZoneType,
     DroneState,
@@ -351,14 +938,10 @@ __all__ = [
 ]
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING
-
-
-if TYPE_CHECKING:
-    from scheduler import Path
 
 
 class ZoneType(Enum):
+    """Describe the movement rule applied to a zone."""
     NORMAL = 1
     BLOCKED = 2
     RESTRICTED = 3
@@ -366,6 +949,7 @@ class ZoneType(Enum):
 
 
 class DroneState(Enum):
+    """Describe a drone's current position in the simulation."""
     IN_ZONE = 1
     IN_TRANSIT = 2
     DELIVERED = 3
@@ -373,6 +957,7 @@ class DroneState(Enum):
 
 @dataclass
 class Zone:
+    """Represent a named location in the drone network."""
     name: str
     x: int
     y: int
@@ -381,12 +966,15 @@ class Zone:
     max_drones: int
 
     def is_blocked(self) -> bool:
+        """Return whether drones cannot enter this zone."""
         return self.zone_type == ZoneType.BLOCKED
 
     def is_accessible(self) -> bool:
+        """Return whether drones may enter this zone."""
         return self.zone_type != ZoneType.BLOCKED
 
     def movement_cost(self) -> int:
+        """Return the number of turns needed to enter this zone."""
         if self.zone_type == ZoneType.RESTRICTED:
             return 2
         return 1
@@ -394,12 +982,14 @@ class Zone:
 
 @dataclass
 class Connection:
+    """Represent a bidirectional link between two zones."""
     name: str
     zone_a: Zone
     zone_b: Zone
     max_link_capacity: int
 
     def get_other_zone(self, zone: Zone) -> Zone:
+        """Return the endpoint opposite to ``zone``."""
         if zone == self.zone_a:
             return self.zone_b
         elif zone == self.zone_b:
@@ -412,6 +1002,7 @@ class Connection:
 
 @dataclass
 class Transit:
+    """Store a drone movement that spans two simulation turns."""
     connection: Connection
     origin: Zone
     destination: Zone
@@ -419,6 +1010,7 @@ class Transit:
 
 @dataclass
 class TransitSnapshot:
+    """Store an immutable-style copy of a transit movement."""
     connection: Connection
     origin: Zone
     destination: Zone
@@ -426,8 +1018,9 @@ class TransitSnapshot:
     @classmethod
     def from_transit(
         cls,
-        transit: Transit | None,
+        transit: "TransitLike | None",
     ) -> "TransitSnapshot | None":
+        """Create a snapshot from a transit movement when one exists."""
         if transit is None:
             return None
 
@@ -442,51 +1035,51 @@ TransitLike = Transit | TransitSnapshot
 
 
 class Drone:
+    """Represent one drone managed by the simulation."""
     def __init__(self, id: int, start_zone: Zone) -> None:
+        """Create a drone positioned in the start zone."""
         self.id: int = id
         self.state: DroneState = DroneState.IN_ZONE
         self.zone: Zone | None = start_zone
         self.transit: TransitLike | None = None
-        self.path: Path | None = None
-        self.path_index: int = 0
 
     def is_delivered(self) -> bool:
+        """Return whether the drone has reached the end zone."""
         return self.state == DroneState.DELIVERED
 
     def is_in_transit(self) -> bool:
+        """Return whether the drone is crossing a restricted connection."""
         return self.state == DroneState.IN_TRANSIT
 
 
 class DroneSnapshot(Drone):
+    """Represent a copy of a drone used for future-turn validation."""
     def __init__(
         self,
         id: int,
         state: DroneState,
         zone: Zone | None,
         transit: TransitLike | None,
-        path: Path | None,
-        path_index: int
     ):
+        """Create a snapshot with an explicit state."""
         self.id: int = id
         self.state: DroneState = state
         self.zone: Zone | None = zone
         self.transit: TransitLike | None = transit
-        self.path: Path | None = path
-        self.path_index = path_index
 
     @classmethod
     def from_drone(cls, drone: Drone) -> "DroneSnapshot":
+        """Create a snapshot from a live drone."""
         return cls(
             id=drone.id,
             state=drone.state,
             zone=drone.zone,
             transit=TransitSnapshot.from_transit(drone.transit),
-            path=drone.path,
-            path_index=drone.path_index,
         )
 
 
 class Network:
+    """Store zones, connections, and fast adjacency lookups."""
     def __init__(
             self,
             zones: dict[str, Zone],
@@ -494,6 +1087,7 @@ class Network:
             start_zone: Zone,
             end_zone: Zone
     ) -> None:
+        """Create a network from validated zones and connections."""
         self.zones: dict[str, Zone] = zones
         self.connections: dict[str, Connection] = connections
         self.start_zone: Zone = start_zone
@@ -507,6 +1101,7 @@ class Network:
             self.adjacency[connection.zone_b.name].append(connection)
 
     def add_zone(self, new_zone: Zone) -> None:
+        """Add a zone and initialise its adjacency list."""
         if self.zones.get(new_zone.name) is not None:
             raise ValueError(
                 f"A zone with the name '{new_zone.name}' already exists"
@@ -516,6 +1111,7 @@ class Network:
         self.adjacency[new_zone.name] = []
 
     def add_connection(self, new_connection: Connection) -> None:
+        """Add a connection between two existing zones."""
         if (
             self.zones.get(new_connection.zone_a.name) is None
             or self.zones.get(new_connection.zone_b.name) is None
@@ -535,6 +1131,7 @@ class Network:
         self.adjacency[new_connection.zone_b.name].append(new_connection)
 
     def get_zone(self, zone_name: str) -> Zone:
+        """Return a zone by name or raise an informative error."""
         zone: Zone | None = self.zones.get(zone_name)
         if zone is None:
             raise ValueError(f"Can't find zone {zone_name} in the network")
@@ -542,6 +1139,7 @@ class Network:
             return zone
 
     def get_connections_from_zone(self, zone: Zone) -> list[Connection]:
+        """Return every connection attached to ``zone``."""
         connections: list[Connection] | None = self.adjacency.get(zone.name)
         if connections is None:
             raise ValueError(f"Can't find zone {zone.name} in the network")
@@ -549,6 +1147,7 @@ class Network:
             return connections
 
     def get_connection(self, connection_name: str) -> Connection:
+        """Return a connection by name or raise an informative error."""
         connection: Connection | None = self.connections.get(connection_name)
         if connection is None:
             raise ValueError(
@@ -558,12 +1157,15 @@ class Network:
         return connection
 
     def has_zone(self, zone_name: str) -> bool:
+        """Return whether a zone with this name exists."""
         return zone_name in self.zones
 
     def has_connection(self, connection_name: str) -> bool:
+        """Return whether a connection with this name exists."""
         return connection_name in self.connections
 
     def print_network(self) -> None:
+        """Print a human-readable representation of the network."""
         print("    NETWORK    \n")
 
         print("Zones:")
@@ -596,13 +1198,17 @@ from models import ZoneType, Network, Zone, Connection
 
 
 class ParserSection(Enum):
+    """Track the portion of the map file currently being parsed."""
     HEADER = 1
     ZONES = 2
     CONNECTIONS = 3
 
 
 class ConfigParser:
+    """Parse Fly In map files and construct their network objects."""
+
     def parse(self, filename: str) -> ParsedConfig:
+        """Read, validate, and return the configuration in ``filename``."""
         with open(filename) as f:
             lines: list[str] = f.readlines()
             section: ParserSection = ParserSection.HEADER
@@ -703,6 +1309,7 @@ class ConfigParser:
         )
 
     def _parse_nb_drones(self, line: str, line_number: int) -> int:
+        """Parse the mandatory positive drone count."""
         parts: list[str] = line.split(":", 1)
         value_str: str = parts[1].strip()
 
@@ -728,6 +1335,7 @@ class ConfigParser:
         self, line: str,
         line_number: int
     ) -> ZoneDefinition:
+        """Parse a start or end hub definition."""
         parts: list[str] = line.split(":", 1)
         raw_args: str = parts[1].strip()
 
@@ -780,6 +1388,7 @@ class ConfigParser:
         return hub
 
     def _parse_hub(self, line: str, line_number: int) -> ZoneDefinition:
+        """Parse a standard hub definition and its metadata."""
         parts: list[str] = line.split(":", 1)
         raw_args: str = parts[1].strip()
 
@@ -905,6 +1514,7 @@ class ConfigParser:
         self, line: str,
         line_number: int
     ) -> ConnectionDefinition:
+        """Parse a bidirectional connection and its capacity."""
         parts: list[str] = line.split(":", 1)
         raw_args: str = parts[1].strip()
 
@@ -963,6 +1573,7 @@ class ConfigParser:
         return connection
 
     def build_network(self, config: ParsedConfig) -> Network:
+        """Build a validated network from parsed map definitions."""
         resolved_zones: dict[str, Zone] = {}
         resolved_connections: dict[str, Connection] = {}
         zones_coordinates: dict[tuple[int, int], Zone] = {}
@@ -1031,6 +1642,7 @@ from models import ZoneType
 
 @dataclass
 class ZoneDefinition:
+    """Store parsed zone data before network construction."""
     name: str
     x: int
     y: int
@@ -1041,6 +1653,7 @@ class ZoneDefinition:
 
 @dataclass
 class ConnectionDefinition:
+    """Store parsed connection data before network construction."""
     name: str
     zone_a_name: str
     zone_b_name: str
@@ -1049,6 +1662,7 @@ class ConnectionDefinition:
 
 @dataclass
 class ParsedConfig:
+    """Store all validated information read from one map file."""
     nb_drones: int
     start_zone_name: str
     end_zone_name: str
@@ -1084,6 +1698,7 @@ DroneLike = Drone | DroneSnapshot
 
 @dataclass
 class Move:
+    """Describe one drone movement selected for a simulation turn."""
     drone: DroneLike
     origin: Zone
     destination: Zone
@@ -1096,90 +1711,64 @@ from heapq import heappop, heappush
 
 
 class PathFinder:
+    """Compute route costs and shortest paths in a drone network."""
+
     def __init__(self, network: Network):
+        """Store the network used for path computations."""
         self.network = network
 
-    def find_path(self) -> Path | None:
-        distance: dict[str, float] = {}
-        for zone in self.network.zones.values():
-            distance[zone.name] = inf
-        distance[self.network.start_zone.name] = 0
+    def find_remaining_costs(self) -> dict[str, float]:
+        """Return the lowest remaining travel cost from every zone to goal.
 
-        previous_zone: dict[str, str | None] = {}
-        previous_connection: dict[str, Connection | None] = {}
-
-        previous_zone[self.network.start_zone.name] = None
-        previous_connection[self.network.start_zone.name] = None
-
-        heap: list[tuple[float, str]] = [(0, self.network.start_zone.name)]
-
-        current_zone: str | None
+        The graph is explored backwards from the end zone. Traversing an edge
+        backwards still uses the cost of the forward destination zone, which
+        keeps restricted-zone costs correct.
+        """
+        distance: dict[str, float] = {
+            zone.name: inf
+            for zone in self.network.zones.values()
+        }
+        end_zone = self.network.end_zone
+        distance[end_zone.name] = 0
+        heap: list[tuple[float, str]] = [(0, end_zone.name)]
 
         while heap:
+            current_distance, current_name = heappop(heap)
 
-            current_distance, current_zone = heappop(heap)
-
-            if current_distance > distance[current_zone]:
+            if current_distance > distance[current_name]:
                 continue
 
-            connections: list[Connection]
-            connections = self.network.adjacency[current_zone]
+            current_zone = self.network.zones[current_name]
+            for connection in self.network.adjacency[current_name]:
+                previous_zone = connection.get_other_zone(current_zone)
 
-            for connection in connections:
-                next_zone = connection.get_other_zone(
-                    self.network.zones[current_zone]
-                )
-
-                if next_zone.is_blocked():
+                if previous_zone.is_blocked():
                     continue
 
                 new_distance = (
-                    current_distance + next_zone.movement_cost()
+                    current_distance + current_zone.movement_cost()
                 )
+                if new_distance < distance[previous_zone.name]:
+                    distance[previous_zone.name] = new_distance
+                    heappush(
+                        heap,
+                        (new_distance, previous_zone.name),
+                    )
 
-                if new_distance < distance[next_zone.name]:
-                    distance[next_zone.name] = new_distance
-                    previous_zone[next_zone.name] = current_zone
-                    previous_connection[next_zone.name] = connection
-
-                    heappush(heap, (new_distance, next_zone.name))
-
-        if distance[self.network.end_zone.name] == inf:
-            return None
-
-        path_zones: list[Zone] = []
-        path_connections: list[Connection] = []
-
-        current_zone = self.network.end_zone.name
-
-        while current_zone is not None:
-            path_zones.append(self.network.zones[current_zone])
-
-            current_connection = previous_connection[current_zone]
-
-            if current_connection is not None:
-                path_connections.append(current_connection)
-
-            current_zone = previous_zone[current_zone]
-
-        path_zones.reverse()
-        path_connections.reverse()
-
-        return Path(
-            path_zones,
-            path_connections,
-            int(distance[self.network.end_zone.name])
-        )
+        return distance
 from models import Zone, Connection
 
 
 class Path:
+    """Represent a complete route and its total movement cost."""
+
     def __init__(
         self,
         zones: list[Zone],
         connections: list[Connection],
         cost: int,
     ) -> None:
+        """Create a path from ordered zones and connections."""
         self.zones = zones
         self.connections = connections
         self.cost = cost
@@ -1187,25 +1776,38 @@ from .move import Move
 from .turn_plan import TurnPlan
 from models import Drone, Network, DroneState, ZoneType, DroneSnapshot
 from simulation.snapshot import SimulationSnapshot
+from math import inf
+from collections.abc import Sequence
 
 
 DroneLike = Drone | DroneSnapshot
 
 
 class Scheduler:
+    """Choose legal, low-congestion drone movements for each turn."""
+    ROUTE_SLACK = 2
+
     def __init__(
         self,
         network: Network,
         drones: list[Drone],
+        remaining_costs: dict[str, float],
     ) -> None:
+        """Store the network, drones, and precomputed route costs."""
         self.network = network
         self.drones = drones
+        self.remaining_costs = remaining_costs
 
     def plan_turn(
         self,
-        drones: list[DroneLike],
+        drones: Sequence[DroneLike],
+        verify_restricted_arrivals: bool = True,
     ) -> TurnPlan:
-        candidate_moves = self.get_candidate_moves(drones)
+        """Build a legal plan for the supplied drone state."""
+        candidate_moves = self.get_candidate_moves(
+            drones,
+            include_restricted=verify_restricted_arrivals,
+        )
 
         arriving_drones = [
             drone
@@ -1217,44 +1819,105 @@ class Scheduler:
             drones,
             candidate_moves,
             arriving_drones,
+            verify_restricted_arrivals,
         )
 
         return TurnPlan(planned_moves)
 
     def schedule_turn(self) -> TurnPlan:
+        """Build the next plan for the live simulation drones."""
         return self.plan_turn(self.drones)
 
-    def get_candidate_moves(self, drones: list[DroneLike]) -> list[Move]:
+    def get_candidate_moves(
+        self,
+        drones: Sequence[DroneLike],
+        include_restricted: bool,
+    ) -> list[Move]:
+        """Return every goal-directed move available to the drones."""
         moves: list[Move] = []
 
         for drone in drones:
-
             if drone.state != DroneState.IN_ZONE:
                 continue
 
-            if drone.path is None or drone.zone is None:
+            if drone.zone is None:
                 continue
 
-            if drone.path_index >= len(drone.path.zones) - 1:
-                continue
-
-            next_zone = drone.path.zones[drone.path_index + 1]
-            next_connection = drone.path.connections[drone.path_index]
-            starts_transit = next_zone.zone_type == ZoneType.RESTRICTED
-
-            new_move: Move = Move(
-                drone,
-                drone.zone,
-                next_zone,
-                next_connection,
-                starts_transit
+            moves.extend(
+                self.get_drone_candidates(
+                    drone,
+                    include_restricted,
+                )
             )
-
-            moves.append(new_move)
 
         return moves
 
-    def get_zone_occupancy(self, drones: list[DroneLike]) -> dict[str, int]:
+    def get_drone_candidates(
+        self,
+        drone: DroneLike,
+        include_restricted: bool,
+    ) -> list[Move]:
+        """Return nearby goal-directed choices for one drone.
+
+        A choice must make progress towards the end zone and may be at most
+        two turns longer than the best local choice. This keeps alternatives
+        available without allowing detours or cycles.
+        """
+        if drone.zone is None:
+            return []
+
+        current_distance = self.remaining_costs[drone.zone.name]
+        choices: list[tuple[float, int, str, Move]] = []
+        best_cost = inf
+
+        for connection in self.network.get_connections_from_zone(drone.zone):
+            destination = connection.get_other_zone(drone.zone)
+            remaining_cost = self.remaining_costs[destination.name]
+
+            if (
+                destination.is_blocked()
+                or remaining_cost == inf
+                or remaining_cost >= current_distance
+            ):
+                continue
+
+            starts_transit = destination.zone_type == ZoneType.RESTRICTED
+            if starts_transit and not include_restricted:
+                continue
+
+            route_cost = destination.movement_cost() + remaining_cost
+            best_cost = min(best_cost, route_cost)
+            priority_rank = (
+                0
+                if destination.zone_type == ZoneType.PRIORITY
+                else 1
+            )
+            choices.append(
+                (
+                    route_cost,
+                    priority_rank,
+                    destination.name,
+                    Move(
+                        drone,
+                        drone.zone,
+                        destination,
+                        connection,
+                        starts_transit,
+                    ),
+                )
+            )
+
+        return [
+            move
+            for route_cost, _, _, move in sorted(choices)
+            if route_cost <= best_cost + self.ROUTE_SLACK
+        ]
+
+    def get_zone_occupancy(
+        self,
+        drones: Sequence[DroneLike],
+    ) -> dict[str, int]:
+        """Count drones currently occupying each zone."""
         zone_occupancy: dict[str, int] = {
             zone: 0
             for zone in self.network.zones.keys()
@@ -1273,10 +1936,11 @@ class Scheduler:
 
     def get_projected_zone_occupancy(
             self,
-            drones: list[DroneLike],
+            drones: Sequence[DroneLike],
             selected_moves: list[Move],
-            arriving_drones: list[Drone]
+            arriving_drones: list[DroneLike]
     ) -> dict[str, int]:
+        """Return zone occupancy after moves and mandatory arrivals."""
         occupancy = self.get_zone_occupancy(drones)
 
         for move in selected_moves:
@@ -1286,18 +1950,37 @@ class Scheduler:
             if not move.starts_transit:
                 occupancy[move.destination.name] += 1
 
-        for drone in arriving_drones:
-            if drone.transit is None:
-                continue
-
-            occupancy[drone.transit.destination.name] += 1
+        reservations = self.get_zone_reservations(arriving_drones)
+        for zone_name, reserved_drones in reservations.items():
+            occupancy[zone_name] += reserved_drones
 
         return occupancy
+
+    def get_zone_reservations(
+        self,
+        arriving_drones: list[DroneLike],
+    ) -> dict[str, int]:
+        """Count the zone slots reserved by drones arriving this turn.
+
+        A drone in transit cannot wait on its connection. Its destination must
+        therefore keep one slot reserved until its mandatory arrival.
+        """
+        reservations = {
+            zone_name: 0
+            for zone_name in self.network.zones
+        }
+
+        for drone in arriving_drones:
+            if drone.transit is not None:
+                reservations[drone.transit.destination.name] += 1
+
+        return reservations
 
     def get_projected_connection_trafic(
         self,
         selected_moves: list[Move],
     ) -> dict[str, int]:
+        """Count planned crossings on each connection."""
         connection_trafic: dict[str, int] = {
             name: 0
             for name in self.network.connections.keys()
@@ -1310,10 +1993,11 @@ class Scheduler:
 
     def is_plan_valid(
         self,
-        drones: list[DroneLike],
+        drones: Sequence[DroneLike],
         selected_moves: list[Move],
-        arriving_drones: list[Drone],
+        arriving_drones: list[DroneLike],
     ) -> bool:
+        """Return whether a simultaneous set of moves respects capacities."""
         drone_list: set[DroneLike] = set()
 
         for move in selected_moves:
@@ -1359,48 +2043,138 @@ class Scheduler:
 
     def select_moves(
         self,
-        drones: list[DroneLike],
+        drones: Sequence[DroneLike],
         candidates: list[Move],
         arriving_drones: list[DroneLike],
+        verify_restricted_arrivals: bool,
     ) -> list[Move]:
+        """Select one valid, best-ranked move for each eligible drone."""
         selected_moves: list[Move] = []
+        zone_occupancy = self.get_zone_occupancy(drones)
 
-        reference_snapshot = SimulationSnapshot.from_drones(drones)
+        for drone in drones:
+            drone_candidates = [
+                move
+                for move in candidates
+                if move.drone.id == drone.id
+            ]
 
-        for move in candidates:
-            proposed_moves = selected_moves + [move]
+            while drone_candidates:
+                move = min(
+                    drone_candidates,
+                    key=lambda candidate: self.get_move_score(
+                        candidate,
+                        zone_occupancy,
+                        selected_moves,
+                    ),
+                )
+                drone_candidates.remove(move)
+                proposed_moves = selected_moves + [move]
 
-            if not self.is_plan_valid(
-                drones,
-                proposed_moves,
-                arriving_drones,
-            ):
-                continue
+                if not self.is_plan_valid(
+                    drones,
+                    proposed_moves,
+                    arriving_drones,
+                ):
+                    continue
 
-            projected_snapshot = self.create_projected_snapshot(
-                reference_snapshot,
-                proposed_moves,
-                arriving_drones,
-            )
+                if (
+                    verify_restricted_arrivals
+                    and self.has_restricted_move(proposed_moves)
+                    and not self.has_valid_next_turn_plan(
+                        drones,
+                        proposed_moves,
+                        arriving_drones,
+                    )
+                ):
+                    continue
 
-            if not self.is_next_turn_valid(projected_snapshot):
-                continue
-
-            selected_moves.append(move)
+                selected_moves.append(move)
+                break
 
         return selected_moves
 
-    def is_next_turn_valid(
+    def get_move_score(
         self,
-        snapshot: SimulationSnapshot,
-    ) -> bool:
-        projected_state = snapshot.copy()
+        move: Move,
+        zone_occupancy: dict[str, int],
+        selected_moves: list[Move],
+    ) -> float:
+        """Rank a legal route by cost and the traffic already using it."""
+        route_cost = (
+            move.destination.movement_cost()
+            + self.remaining_costs[move.destination.name]
+        )
 
-        next_plan = self.plan_turn(projected_state.drones)
+        if move.destination == self.network.end_zone:
+            return route_cost
+
+        zone_capacity = move.destination.max_drones
+        zone_traffic = (
+            zone_occupancy[move.destination.name]
+            + sum(
+                1
+                for selected_move in selected_moves
+                if selected_move.destination == move.destination
+            )
+        ) / zone_capacity
+        link_traffic = sum(
+            1
+            for selected_move in selected_moves
+            if selected_move.connection == move.connection
+        ) / move.connection.max_link_capacity
+        priority_bonus = (
+            0.25
+            if move.destination.zone_type == ZoneType.PRIORITY
+            else 0
+        )
+
+        return route_cost + zone_traffic + link_traffic - priority_bonus
+
+    @staticmethod
+    def has_restricted_move(moves: list[Move]) -> bool:
+        """Return whether a plan starts at least one restricted transit."""
+        return any(move.starts_transit for move in moves)
+
+    def has_valid_next_turn_plan(
+        self,
+        drones: Sequence[DroneLike],
+        selected_moves: list[Move],
+        arriving_drones: list[DroneLike],
+    ) -> bool:
+        """Check once that every newly reserved arrival can land next turn.
+
+        The current plan starts restricted transits. After applying it to a
+        snapshot, those drones become mandatory arrivals on the following
+        turn. A single non-recursive future plan proves that the destination
+        zones can be cleared in time. Restricted moves are intentionally not
+        started in that future plan: their own landing check belongs to the
+        real next turn, not to this feasibility check.
+        """
+        reference_snapshot = SimulationSnapshot.from_drones(drones)
+        projected_state = self.create_projected_snapshot(
+            reference_snapshot,
+            selected_moves,
+            arriving_drones,
+        )
+
+        next_candidates = self.get_candidate_moves(
+            projected_state.drones,
+            include_restricted=False,
+        )
+        next_moves = self.select_feasibility_moves(
+            projected_state.drones,
+            next_candidates,
+            [
+                drone
+                for drone in projected_state.drones
+                if drone.is_in_transit()
+            ],
+        )
 
         if not self.is_plan_valid(
             projected_state.drones,
-            next_plan.moves,
+            next_moves,
             [
                 drone
                 for drone in projected_state.drones
@@ -1409,12 +2183,32 @@ class Scheduler:
         ):
             return False
 
-        projected_state.apply_turn(
-            next_plan,
-            self.network.end_zone,
-        )
-
         return True
+
+    def select_feasibility_moves(
+        self,
+        drones: Sequence[DroneLike],
+        candidates: list[Move],
+        arriving_drones: list[DroneLike],
+    ) -> list[Move]:
+        """Build one legal future turn without starting new transits.
+
+        This helper has no lookahead of its own. It is used only to prove that
+        the reservations already created for the next turn can be honoured.
+        """
+        selected_moves: list[Move] = []
+
+        for move in candidates:
+            proposed_moves = selected_moves + [move]
+
+            if self.is_plan_valid(
+                drones,
+                proposed_moves,
+                arriving_drones,
+            ):
+                selected_moves.append(move)
+
+        return selected_moves
 
     def create_projected_snapshot(
         self,
@@ -1422,6 +2216,7 @@ class Scheduler:
         selected_moves: list[Move],
         arriving_drones: list[DroneLike],
     ) -> SimulationSnapshot:
+        """Apply proposed moves to a copy for next-turn validation."""
         snapshot = reference_snapshot.copy()
 
         snapshot_by_id = {
@@ -1456,6 +2251,7 @@ from .move import Move
 
 @dataclass
 class TurnPlan:
+    """Group all simultaneous movements selected for one turn."""
     moves: list[Move]
 from .simulation import Simulation
 
@@ -1466,24 +2262,27 @@ __all__ = [
 from models import (
     Network, Drone, DroneState, Transit
 )
-from scheduler import Scheduler, TurnPlan, Path, PathFinder
+from scheduler import Scheduler, TurnPlan, PathFinder
 from exceptions import ConfigError
 
 
 class Simulation:
+    """Advance drones through a network until every drone is delivered."""
+
     def __init__(
         self,
         network: Network,
         starting_drones: int,
     ) -> None:
+        """Create drones, route costs, and a scheduler for one network."""
         self.network = network
         self.current_turn = 0
         self.start_zone = network.start_zone
         self.end_zone = network.end_zone
         self.pathfinder = PathFinder(self.network)
-        self.optimum_path: Path | None = self.pathfinder.find_path()
+        self.remaining_costs = self.pathfinder.find_remaining_costs()
 
-        if self.optimum_path is None:
+        if self.remaining_costs[self.start_zone.name] == float("inf"):
             raise ConfigError(
                 "Unable to find a path between start zone and end zone, "
                 "make sure they are linked by at least one path"
@@ -1492,17 +2291,22 @@ class Simulation:
         self.drones: list[Drone] = []
         for i in range(starting_drones):
             drone = Drone(i, self.start_zone)
-            drone.path = self.optimum_path
             self.drones.append(drone)
 
-        self.scheduler = Scheduler(self.network, self.drones)
+        self.scheduler = Scheduler(
+            self.network,
+            self.drones,
+            self.remaining_costs,
+        )
 
     def run(self) -> None:
+        """Run turns until every drone reaches the end zone."""
         while not self.is_finished():
             self.step()
         print(f"Simulation finished in {self.current_turn} turns.")
 
     def step(self) -> None:
+        """Compute and apply one simultaneous simulation turn."""
         if self.is_finished():
             return
 
@@ -1516,8 +2320,6 @@ class Simulation:
         turn_plan: TurnPlan = self.scheduler.schedule_turn()
 
         for move in turn_plan.moves:
-            move.drone.path_index += 1
-
             if not move.starts_transit:
                 move.drone.zone = move.destination
                 if move.drone.zone == self.end_zone:
@@ -1560,27 +2362,32 @@ class Simulation:
         print("")
 
     def is_finished(self) -> bool:
+        """Return whether every drone has been delivered."""
         return all(drone.is_delivered() for drone in self.drones)
 from dataclasses import dataclass
 from models import Drone, DroneSnapshot, TransitSnapshot, DroneState, Zone
+from collections.abc import Sequence
 from scheduler import TurnPlan
 
 
 @dataclass
 class SimulationSnapshot:
+    """Hold a copy of drone state for restricted-arrival validation."""
     drones: list[DroneSnapshot]
 
     @classmethod
     def from_drones(
         cls,
-        drones: list[Drone],
+        drones: Sequence[Drone | DroneSnapshot],
     ) -> "SimulationSnapshot":
+        """Create a snapshot from live drones or another snapshot."""
         return cls([
             DroneSnapshot.from_drone(drone)
             for drone in drones
         ])
 
     def copy(self) -> "SimulationSnapshot":
+        """Return an independent copy of this snapshot."""
         return SimulationSnapshot([
             DroneSnapshot(
                 id=drone.id,
@@ -1595,8 +2402,6 @@ class SimulationSnapshot:
                         destination=drone.transit.destination,
                     )
                 ),
-                path=drone.path,
-                path_index=drone.path_index,
             )
             for drone in self.drones
         ])
@@ -1606,6 +2411,7 @@ class SimulationSnapshot:
         turn_plan: TurnPlan,
         end_zone: Zone,
     ) -> None:
+        """Apply a validated turn plan to the copied drone states."""
         arriving_drones = [
             drone
             for drone in self.drones
@@ -1614,8 +2420,6 @@ class SimulationSnapshot:
 
         for move in turn_plan.moves:
             drone = move.drone
-
-            drone.path_index += 1
 
             if move.starts_transit:
                 drone.state = DroneState.IN_TRANSIT

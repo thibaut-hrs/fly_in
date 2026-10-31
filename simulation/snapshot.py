@@ -14,14 +14,27 @@ class SimulationSnapshot:
         cls,
         drones: Sequence[Drone | DroneSnapshot],
     ) -> "SimulationSnapshot":
-        """Create a snapshot from live drones or another snapshot."""
+        """Create a snapshot from live drones or another snapshot.
+
+        Args:
+            drones (Sequence[Drone | DroneSnapshot]): Drones whose
+                states are used by the operation.
+
+        Returns:
+            'SimulationSnapshot': a snapshot from live drones
+                or another snapshot.
+        """
         return cls([
             DroneSnapshot.from_drone(drone)
             for drone in drones
         ])
 
     def copy(self) -> "SimulationSnapshot":
-        """Return an independent copy of this snapshot."""
+        """Return an independent copy of this snapshot.
+
+        Returns:
+            'SimulationSnapshot': an independent copy of this snapshot.
+        """
         return SimulationSnapshot([
             DroneSnapshot(
                 id=drone.id,
@@ -45,7 +58,12 @@ class SimulationSnapshot:
         turn_plan: TurnPlan,
         end_zone: Zone,
     ) -> None:
-        """Apply a validated turn plan to the copied drone states."""
+        """Apply a validated turn plan to the copied drone states.
+
+        Args:
+            turn_plan (TurnPlan): Validated set of simultaneous moves to apply.
+            end_zone (Zone): Destination zone of the network.
+        """
         arriving_drones = [
             drone
             for drone in self.drones

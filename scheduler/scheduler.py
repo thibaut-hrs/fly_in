@@ -19,7 +19,15 @@ class Scheduler:
         drones: list[Drone],
         remaining_costs: dict[str, float],
     ) -> None:
-        """Store the network, drones, and precomputed route costs."""
+        """Store the network, drones, and precomputed route costs.
+
+        Args:
+            network (Network): Drone network used by the operation.
+            drones (list[Drone]): Drones whose states are used by
+                the operation.
+            remaining_costs (dict[str, float]): Precomputed minimum remaining
+                travel cost for each zone.
+    """
         self.network = network
         self.drones = drones
         self.remaining_costs = remaining_costs
@@ -29,7 +37,17 @@ class Scheduler:
         drones: Sequence[DroneLike],
         verify_restricted_arrivals: bool = True,
     ) -> TurnPlan:
-        """Build a legal plan for the supplied drone state."""
+        """Build a legal plan for the supplied drone state.
+
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are
+                used by the operation.
+            verify_restricted_arrivals (bool): Whether restricted-zone arrivals
+                must be validated for the next turn.
+
+        Returns:
+            TurnPlan: a legal plan for the supplied drone state
+        """
         candidate_moves = self.get_candidate_moves(
             drones,
             include_restricted=verify_restricted_arrivals,
@@ -51,7 +69,11 @@ class Scheduler:
         return TurnPlan(planned_moves)
 
     def schedule_turn(self) -> TurnPlan:
-        """Build the next plan for the live simulation drones."""
+        """Build the next plan for the live simulation drones.
+
+        Returns:
+            TurnPlan: the next plan for the live simulation drones.
+    """
         return self.plan_turn(self.drones)
 
     def get_candidate_moves(
@@ -59,7 +81,16 @@ class Scheduler:
         drones: Sequence[DroneLike],
         include_restricted: bool,
     ) -> list[Move]:
-        """Return every goal-directed move available to the drones."""
+        """Return every goal-directed move available to the drones.
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are
+                used by the operation.
+            include_restricted (bool): Whether moves into restricted
+                zones are included.
+
+        Returns:
+            list[Move]: every goal-directed move available to the drones.
+        """
         moves: list[Move] = []
 
         for drone in drones:
@@ -88,6 +119,14 @@ class Scheduler:
         A choice must make progress towards the end zone and may be at most
         two turns longer than the best local choice. This keeps alternatives
         available without allowing detours or cycles.
+
+        Args:
+            drone (DroneLike): Drone whose state is being processed.
+            include_restricted (bool): Whether moves into restricted zones
+                are included.
+
+        Returns:
+            list[Move]: nearby goal-directed choices for one drone.
         """
         if drone.zone is None:
             return []
@@ -143,7 +182,15 @@ class Scheduler:
         self,
         drones: Sequence[DroneLike],
     ) -> dict[str, int]:
-        """Count drones currently occupying each zone."""
+        """Count drones currently occupying each zone.
+
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are used
+                by the operation.
+
+        Returns:
+            dict[str, int]: drones currently occupying each zone.
+    """
         zone_occupancy: dict[str, int] = {
             zone: 0
             for zone in self.network.zones.keys()
@@ -166,7 +213,19 @@ class Scheduler:
             selected_moves: list[Move],
             arriving_drones: list[DroneLike]
     ) -> dict[str, int]:
-        """Return zone occupancy after moves and mandatory arrivals."""
+        """Return zone occupancy after moves and mandatory arrivals.
+
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are used
+                by the operation.
+            selected_moves (list[Move]): Moves already selected for the
+                current plan.
+            arriving_drones (list[DroneLike]): Drones that must complete their
+                transit during this turn.
+
+        Returns:
+            dict[str, int]: zone occupancy after moves and mandatory arrivals.
+        """
         occupancy = self.get_zone_occupancy(drones)
 
         for move in selected_moves:
@@ -190,6 +249,14 @@ class Scheduler:
 
         A drone in transit cannot wait on its connection. Its destination must
         therefore keep one slot reserved until its mandatory arrival.
+
+        Args:
+            arriving_drones (list[DroneLike]): Drones that must complete their
+            transit during this turn.
+
+        Returns:
+            dict[str, int]: the zone slots reserved by drones
+                arriving this turn.
         """
         reservations = {
             zone_name: 0
@@ -206,7 +273,14 @@ class Scheduler:
         self,
         selected_moves: list[Move],
     ) -> dict[str, int]:
-        """Count planned crossings on each connection."""
+        """Count planned crossings on each connection.
+        Args:
+            selected_moves (list[Move]): Moves already selected for the
+            current plan.
+
+        Returns:
+            dict[str, int]: planned crossings on each connection.
+        """
         connection_trafic: dict[str, int] = {
             name: 0
             for name in self.network.connections.keys()
@@ -223,7 +297,19 @@ class Scheduler:
         selected_moves: list[Move],
         arriving_drones: list[DroneLike],
     ) -> bool:
-        """Return whether a simultaneous set of moves respects capacities."""
+        """Return whether a simultaneous set of moves respects capacities.
+
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are used by
+                the operation.
+            selected_moves (list[Move]): Moves already selected for the
+                current plan.
+            arriving_drones (list[DroneLike]): Drones that must complete their
+                transit during this turn.
+
+        Returns:
+            bool: whether a simultaneous set of moves respects capacities.
+        """
         drone_list: set[DroneLike] = set()
 
         for move in selected_moves:
@@ -274,7 +360,20 @@ class Scheduler:
         arriving_drones: list[DroneLike],
         verify_restricted_arrivals: bool,
     ) -> list[Move]:
-        """Select one valid, best-ranked move for each eligible drone."""
+        """Select one valid, best-ranked move for each eligible drone.
+
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are used by
+                the operation.
+            candidates (list[Move]): Candidate moves considered for selection.
+            arriving_drones (list[DroneLike]): Drones that must complete their
+                transit during this turn.
+            verify_restricted_arrivals (bool): Whether restricted-zone arrivals
+                must be validated for the next turn.
+
+        Returns:
+            list[Move]: one valid, best-ranked move for each eligible drone.
+    """
         selected_moves: list[Move] = []
         zone_occupancy = self.get_zone_occupancy(drones)
 
@@ -326,7 +425,17 @@ class Scheduler:
         zone_occupancy: dict[str, int],
         selected_moves: list[Move],
     ) -> float:
-        """Rank a legal route by cost and the traffic already using it."""
+        """Rank a legal route by cost and the traffic already using it.
+
+        Args:
+            move (Move): Value used as move.
+            zone_occupancy (dict[str, int]): Value used as zone occupancy.
+            selected_moves (list[Move]): Moves already selected for the
+                current plan.
+
+        Returns:
+            float: Rank a legal route by cost and the traffic already using it.
+        """
         route_cost = (
             move.destination.movement_cost()
             + self.remaining_costs[move.destination.name]
@@ -376,12 +485,23 @@ class Scheduler:
         zones can be cleared in time. Restricted moves are intentionally not
         started in that future plan: their own landing check belongs to the
         real next turn, not to this feasibility check.
+
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are used by
+                the operation.
+            selected_moves (list[Move]): Moves already selected for the
+                current plan.
+            arriving_drones (list[DroneLike]): Drones that must complete
+                their transit during this turn.
+
+        Returns:
+            bool: Check once that every newly reserved arrival can land
+                next turn.
         """
         reference_snapshot = SimulationSnapshot.from_drones(drones)
         projected_state = self.create_projected_snapshot(
             reference_snapshot,
             selected_moves,
-            arriving_drones,
         )
 
         next_candidates = self.get_candidate_moves(
@@ -421,6 +541,16 @@ class Scheduler:
 
         This helper has no lookahead of its own. It is used only to prove that
         the reservations already created for the next turn can be honoured.
+
+        Args:
+            drones (Sequence[DroneLike]): Drones whose states are used by
+                the operation.
+            candidates (list[Move]): Candidate moves considered for selection.
+            arriving_drones (list[DroneLike]): Drones that must complete their
+                transit during this turn.
+
+        Returns:
+            list[Move]: one legal future turn without starting new transits.
         """
         selected_moves: list[Move] = []
 
@@ -440,9 +570,21 @@ class Scheduler:
         self,
         reference_snapshot: SimulationSnapshot,
         selected_moves: list[Move],
-        arriving_drones: list[DroneLike],
     ) -> SimulationSnapshot:
-        """Apply proposed moves to a copy for next-turn validation."""
+        """Apply proposed moves to a copy for next-turn validation.
+
+        Args:
+            reference_snapshot (SimulationSnapshot): Snapshot of the
+                drone states before applying proposed moves.
+            selected_moves (list[Move]): Moves already selected for
+                the current plan.
+            arriving_drones (list[DroneLike]): Drones that must
+                complete their transit during this turn.
+
+        Returns:
+            SimulationSnapshot: proposed moves to a copy for
+                next-turn validation.
+        """
         snapshot = reference_snapshot.copy()
 
         snapshot_by_id = {

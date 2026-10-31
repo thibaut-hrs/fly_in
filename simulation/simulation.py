@@ -13,7 +13,13 @@ class Simulation:
         network: Network,
         starting_drones: int,
     ) -> None:
-        """Create drones, route costs, and a scheduler for one network."""
+        """Create drones, route costs, and a scheduler for one network.
+
+        Args:
+            network (Network): Drone network used by the operation.
+            starting_drones (int): Number of drones to create at
+                the starting zone.
+        """
         self.network = network
         self.current_turn = 0
         self.start_zone = network.start_zone

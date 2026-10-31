@@ -51,7 +51,10 @@ class Connection:
     max_link_capacity: int
 
     def get_other_zone(self, zone: Zone) -> Zone:
-        """Return the endpoint opposite to ``zone``."""
+        """Return the endpoint opposite to ``zone``.
+        Args:
+            zone (Zone): Zone involved in the operation.
+        """
         if zone == self.zone_a:
             return self.zone_b
         elif zone == self.zone_b:
@@ -82,7 +85,15 @@ class TransitSnapshot:
         cls,
         transit: "TransitLike | None",
     ) -> "TransitSnapshot | None":
-        """Create a snapshot from a transit movement when one exists."""
+        """Create a snapshot from a transit movement when one exists.
+        Args:
+            transit ('TransitLike | None'): Transit movement to copy
+            or inspect.
+
+        Returns:
+            'TransitSnapshot | None': a snapshot from a transit
+            movement when one exists.
+        """
         if transit is None:
             return None
 
@@ -99,7 +110,11 @@ TransitLike = Transit | TransitSnapshot
 class Drone:
     """Represent one drone managed by the simulation."""
     def __init__(self, id: int, start_zone: Zone) -> None:
-        """Create a drone positioned in the start zone."""
+        """Create a drone positioned in the start zone.
+        Args:
+            id (int): Unique identifier of the drone.
+            start_zone (Zone): Starting zone of the network.
+        """
         self.id: int = id
         self.state: DroneState = DroneState.IN_ZONE
         self.zone: Zone | None = start_zone
@@ -123,7 +138,13 @@ class DroneSnapshot(Drone):
         zone: Zone | None,
         transit: TransitLike | None,
     ):
-        """Create a snapshot with an explicit state."""
+        """Create a snapshot with an explicit state.
+        Args:
+            id (int): Unique identifier of the drone.
+            state (DroneState): Current state of the drone.
+            zone (Zone | None): Zone involved in the operation.
+            transit (TransitLike | None): Transit movement to copy or inspect.
+        """
         self.id: int = id
         self.state: DroneState = state
         self.zone: Zone | None = zone
@@ -131,7 +152,13 @@ class DroneSnapshot(Drone):
 
     @classmethod
     def from_drone(cls, drone: Drone) -> "DroneSnapshot":
-        """Create a snapshot from a live drone."""
+        """Create a snapshot from a live drone.
+        Args:
+            drone (Drone): Drone whose state is being processed.
+
+        Returns:
+            'DroneSnapshot': a snapshot from a live drone.
+        """
         return cls(
             id=drone.id,
             state=drone.state,
@@ -149,7 +176,15 @@ class Network:
             start_zone: Zone,
             end_zone: Zone
     ) -> None:
-        """Create a network from validated zones and connections."""
+        """Create a network from validated zones and connections.
+        Args:
+            zones (dict[str, Zone]): Zones that make up the network or path.
+            connections (dict[str, Connection]): Connections that make up
+                the network or path.
+            start_zone (Zone): Starting zone of the network.
+            end_zone (Zone): Destination zone of the network.
+        """
+
         self.zones: dict[str, Zone] = zones
         self.connections: dict[str, Connection] = connections
         self.start_zone: Zone = start_zone
@@ -163,7 +198,10 @@ class Network:
             self.adjacency[connection.zone_b.name].append(connection)
 
     def add_zone(self, new_zone: Zone) -> None:
-        """Add a zone and initialise its adjacency list."""
+        """Add a zone and initialise its adjacency list.
+        Args:
+            new_zone (Zone): Zone to add to the network.
+        """
         if self.zones.get(new_zone.name) is not None:
             raise ValueError(
                 f"A zone with the name '{new_zone.name}' already exists"
@@ -173,7 +211,10 @@ class Network:
         self.adjacency[new_zone.name] = []
 
     def add_connection(self, new_connection: Connection) -> None:
-        """Add a connection between two existing zones."""
+        """Add a connection between two existing zones.
+        Args:
+            new_connection (Connection): Connection to add to the network.
+        """
         if (
             self.zones.get(new_connection.zone_a.name) is None
             or self.zones.get(new_connection.zone_b.name) is None
@@ -193,7 +234,13 @@ class Network:
         self.adjacency[new_connection.zone_b.name].append(new_connection)
 
     def get_zone(self, zone_name: str) -> Zone:
-        """Return a zone by name or raise an informative error."""
+        """Return a zone by name or raise an informative error.
+        Args:
+            zone_name (str): Name of the zone to retrieve or check.
+
+        Returns:
+            Zone: a zone by name or raise an informative error.
+        """
         zone: Zone | None = self.zones.get(zone_name)
         if zone is None:
             raise ValueError(f"Can't find zone {zone_name} in the network")
@@ -201,7 +248,14 @@ class Network:
             return zone
 
     def get_connections_from_zone(self, zone: Zone) -> list[Connection]:
-        """Return every connection attached to ``zone``."""
+        """Return every connection attached to ``zone``.
+        Args:
+            zone (Zone): Zone involved in the operation.
+
+        Returns:
+            list[Connection]: every connection attached to ``zone``.
+        """
+
         connections: list[Connection] | None = self.adjacency.get(zone.name)
         if connections is None:
             raise ValueError(f"Can't find zone {zone.name} in the network")
@@ -209,7 +263,14 @@ class Network:
             return connections
 
     def get_connection(self, connection_name: str) -> Connection:
-        """Return a connection by name or raise an informative error."""
+        """Return a connection by name or raise an informative error.
+        Args:
+            connection_name (str): Name of the connection to retrieve or check.
+
+        Returns:
+            Connection: a connection by name or raise an informative error.
+        """
+
         connection: Connection | None = self.connections.get(connection_name)
         if connection is None:
             raise ValueError(
@@ -219,11 +280,24 @@ class Network:
         return connection
 
     def has_zone(self, zone_name: str) -> bool:
-        """Return whether a zone with this name exists."""
+        """Return whether a zone with this name exists.
+        Args:
+            zone_name (str): Name of the zone to retrieve or check.
+
+        Returns:
+            bool: whether a zone with this name exists.
+        """
+
         return zone_name in self.zones
 
     def has_connection(self, connection_name: str) -> bool:
-        """Return whether a connection with this name exists."""
+        """Return whether a connection with this name exists.
+        Args:
+            connection_name (str): Name of the connection to retrieve or check.
+
+        Returns:
+            bool: whether a connection with this name exists.
+        """
         return connection_name in self.connections
 
     def print_network(self) -> None:

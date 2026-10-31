@@ -1,11 +1,19 @@
 UV = uv
 PROJECT = fly_in.py
+GUI = gui.main
 
 install:
 	$(UV) sync
 
-run:
+vmod:
+	$(UV) run python -m $(GUI)
+
+tmod:
 	$(UV) run python $(PROJECT)
+
+run:
+	@echo "Starting Visual mod for Fly In..."
+	make vmod
 
 lint:
 	$(UV) run flake8 --exclude=.venv/ .

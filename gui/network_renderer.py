@@ -49,7 +49,12 @@ class NetworkRenderer:
         network: Network,
         map_name: str
     ) -> None:
-        """Initialise drawing assets for one network map."""
+        """Initialise drawing assets for one network map.
+        Args:
+        screen (pygame.Surface): Pygame surface used for rendering.
+        network (Network): Drone network used by the operation.
+        map_name (str): Display name of the map.
+    """
         self.screen = screen
         self.network = network
         self.map_name = map_name
@@ -79,7 +84,13 @@ class NetworkRenderer:
         drones: list[Drone] | None = None,
         visual_positions: dict[str, tuple[float, float]] | None = None,
     ) -> None:
-        """Draw the map, its connections, and optional drones."""
+        """Draw the map, its connections, and optional drones.
+        Args:
+        drones (list[Drone] | None): Drones whose states are used by
+            the operation.
+        visual_positions (dict[str, tuple[float, float]] | None):
+            Optional drone positions used for the current animation frame.
+        """
         self.screen.blit(self.background, (0, 0))
         self._draw_title()
 
@@ -101,7 +112,11 @@ class NetworkRenderer:
         self.screen.blit(title, (30, 25))
 
     def _get_screen_positions(self) -> dict[str, tuple[int, int]]:
-        """Scale network coordinates to fit the visible drawing area."""
+        """Scale network coordinates to fit the visible drawing area.
+        Returns:
+        dict[str, tuple[int, int]]: Scale network coordinates to fit
+        the visible drawing area.
+        """
         screen_width, screen_height = self.screen.get_size()
 
         map_left = self.MAP_PADDING
@@ -154,7 +169,14 @@ class NetworkRenderer:
         self,
         drones: list[Drone],
     ) -> dict[str, tuple[float, float]]:
-        """Return display positions for drones in zones or in transit."""
+        """Return display positions for drones in zones or in transit.
+        Args:
+        drones (list[Drone]): Drones whose states are used by the operation.
+
+    Returns:
+        dict[str, tuple[float, float]]: display positions for drones in
+            zones or in transit.
+        """
         positions: dict[str, tuple[float, float]] = {}
 
         for drone in drones:
@@ -207,7 +229,11 @@ class NetworkRenderer:
         self,
         positions: dict[str, tuple[int, int]],
     ) -> None:
-        """Draw every connection and its optional capacity label."""
+        """Draw every connection and its optional capacity label.
+        Args:
+            positions (dict[str, tuple[int, int]]): Mapping of zone
+            names to their screen coordinates.
+        """
         for connection in self.network.connections.values():
             start = positions[connection.zone_a.name]
             end = positions[connection.zone_b.name]
@@ -239,7 +265,13 @@ class NetworkRenderer:
                 )
 
     def _get_zone_color(self, zone: Zone) -> tuple[int, int, int]:
-        """Return the configured or default colour for a zone."""
+        """Return the configured or default colour for a zone.
+        Args:
+            zone (Zone): Zone involved in the operation.
+
+        Returns:
+            tuple[int, int, int]: the configured or default colour for a zone.
+        """
         if zone.color:
             try:
                 color = pygame.Color(zone.color)
@@ -256,7 +288,11 @@ class NetworkRenderer:
         self,
         positions: dict[str, tuple[int, int]],
     ) -> None:
-        """Draw every zone, its border, and its name."""
+        """Draw every zone, its border, and its name.
+        Args:
+        positions (dict[str, tuple[int, int]]): Mapping of zone names to
+            their screen coordinates.
+        """
         for zone in self.network.zones.values():
             position = positions[zone.name]
             color = self._get_zone_color(zone)
@@ -307,7 +343,12 @@ class NetworkRenderer:
         drones: list[Drone],
         visual_positions: dict[str, tuple[float, float]] | None = None,
     ) -> None:
-        """Draw drone sprites at logical or animated positions."""
+        """Draw drone sprites at logical or animated positions.
+        Args:
+        drones (list[Drone]): Drones whose states are used by the operation.
+        visual_positions (dict[str, tuple[float, float]] | None): Optional
+            drone positions used for the current animation frame.
+        """
         logical_positions = (
             visual_positions
             if visual_positions is not None
