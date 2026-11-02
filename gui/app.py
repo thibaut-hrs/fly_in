@@ -199,6 +199,36 @@ class App:
 
             self.screen.blit(status_text, (520, 910))
 
+            if len(self.simulation.drones) > 1000:
+                self._draw_overpopulation_warning()
+
+    def _draw_overpopulation_warning(self) -> None:
+        """Draw a warning if a map has too may drones"""
+        rect = pygame.Rect(30, 950, 650, 40)
+        pygame.draw.rect(
+            self.screen,
+            (228, 60, 60),
+            rect,
+            border_radius=6
+        )
+
+        pygame.draw.rect(
+            self.screen,
+            (165, 0, 0),
+            rect,
+            width=2,
+            border_radius=6
+        )
+
+        font = pygame.font.Font(None, 28)
+        text = font.render(
+            "Warning: too many drones can cause performance issues",
+            True,
+            (236, 236, 236)
+        )
+
+        self.screen.blit(text, text.get_rect(center=rect.center))
+
     def _quit(self) -> None:
         """Cleanly shut down Pygame."""
         pygame.quit()
