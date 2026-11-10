@@ -51,6 +51,12 @@ class ConfigParser:
                             f"line {line_number}: nb_drones already defined"
                         )
                     nb_drones = self._parse_nb_drones(line, line_number)
+                    if nb_drones > 5000:
+                        raise ConfigError(
+                            f"Number of drones is too high ({nb_drones}): "
+                            "maximum accepted value is 5000, "
+                            "optimum perormance < 1000"
+                        )
 
                 elif line.startswith("start_hub:"):
                     if start_hub is not None:

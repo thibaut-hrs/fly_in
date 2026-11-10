@@ -303,8 +303,11 @@ class NetworkRenderer:
                     (start[1] + end[1]) // 2,
                 )
 
+                text = str(connection.max_link_capacity)
+                if len(text) > 10:
+                    text = text[:10] + "..."
                 capacity_text = self.font.render(
-                    str(connection.max_link_capacity),
+                    text,
                     True,
                     self.TEXT_COLOR,
                 )
@@ -374,8 +377,12 @@ class NetworkRenderer:
 
             self.screen.blit(image, image_rect)
 
+
+            text: str = zone.name
+            if len(text) > 20:
+                text = text[:20] + "..."
             label = self.font.render(
-                zone.name,
+                text,
                 True,
                 self.TEXT_COLOR,
             )
