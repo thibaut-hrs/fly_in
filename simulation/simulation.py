@@ -48,6 +48,7 @@ class Simulation:
         """Run turns until every drone reaches the end zone."""
         while not self.is_finished():
             self.step()
+            self.is_current_plan_valid()
         print(f"Simulation finished in {self.current_turn} turns.")
 
     def step(self) -> None:
@@ -65,6 +66,7 @@ class Simulation:
         turn_plan: TurnPlan = self.scheduler.schedule_turn()
 
         for move in turn_plan.moves:
+
             if not move.starts_transit:
                 move.drone.zone = move.destination
                 if move.drone.zone == self.end_zone:
@@ -105,6 +107,41 @@ class Simulation:
             )
 
         print("")
+
+    def is_current_plan_valid(self) -> bool:
+        connection_occupation: dict[str, int] = {
+            connection: 0 for connection in self.network.connections.keys()
+        }
+        zone_occupation: dict[str, int] = {
+            zone: 0 for zone in self.network.zones.keys()
+        }
+
+        for drone in self.drones:
+            if drone.zone is not None:
+                zone_occupation[drone.zone.name] += 1
+            elif drone.transit is not None:
+                connection_occupation[drone.transit.connection.name] += 1
+
+        plan_is_valid = True
+
+        for connection_name, occupation in connection_occupation.items():
+            connection = self.network.get_connection(connection_name)
+            if connection.max_link_capacity < occupation:
+                print(f"Connection {connection_name}: too much drones")
+                plan_is_valid = False
+
+        for zone_name, occupation in zone_occupation.items():
+            zone = self.network.get_zone(zone_name)
+            if (
+                zone == self.network.start_zone
+                or zone == self.network.end_zone
+            ):
+                continue
+            if zone.max_drones < occupation:
+                print(f"Zone {zone_name}: too much drones")
+                plan_is_valid = False
+
+        return plan_is_valid
 
     def is_finished(self) -> bool:
         """Return whether every drone has been delivered."""

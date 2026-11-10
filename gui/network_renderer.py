@@ -377,7 +377,6 @@ class NetworkRenderer:
 
             self.screen.blit(image, image_rect)
 
-
             text: str = zone.name
             if len(text) > 20:
                 text = text[:20] + "..."

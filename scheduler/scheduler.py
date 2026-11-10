@@ -59,8 +59,23 @@ class Scheduler:
             if drone.is_in_transit()
         ]
 
+        sorted_drones: list[DroneLike] = []
+        remaining_cost: float = 0.0
+        cost_from_start = self.remaining_costs[self.network.start_zone.name]
+
+        while remaining_cost <= cost_from_start:
+            for drone in drones:
+                if drone.zone is None:
+                    continue
+
+                zone = drone.zone.name
+                if self.remaining_costs[zone] == remaining_cost:
+                    sorted_drones.append(drone)
+
+            remaining_cost += 1.0
+
         planned_moves = self.select_moves(
-            drones,
+            sorted_drones,
             candidate_moves,
             arriving_drones,
             verify_restricted_arrivals,
@@ -353,6 +368,39 @@ class Scheduler:
 
         return True
 
+    def get_departure_priority(
+        self,
+        drone: DroneLike,
+        drones: Sequence[DroneLike],
+        arriving_drones: list[DroneLike],
+    ) -> bool:
+        if drone.state != DroneState.IN_ZONE or drone.zone is None:
+            return False
+
+        zone = drone.zone
+
+        current_occupancy = sum(
+            1
+            for other_drone in drones
+            if (
+                other_drone.state == DroneState.IN_ZONE
+                and other_drone.zone == zone
+            )
+        )
+
+        reserved_arrivals = sum(
+            1
+            for arriving_drone in arriving_drones
+            if (
+                arriving_drone.transit is not None
+                and arriving_drone.transit.destination == zone
+            )
+        )
+
+        projected_occupancy = current_occupancy + reserved_arrivals
+
+        return projected_occupancy > zone.max_drones
+
     def select_moves(
         self,
         drones: Sequence[DroneLike],
@@ -399,7 +447,13 @@ class Scheduler:
                 if not self.is_plan_valid(
                     drones,
                     proposed_moves,
-                    arriving_drones,
+                    [
+                        drone for drone in drones
+                        if (
+                            drone.transit is not None
+                            and drone.transit.destination == move.destination
+                        )
+                    ],
                 ):
                     continue
 
@@ -504,7 +558,7 @@ class Scheduler:
 
         next_candidates = self.get_candidate_moves(
             projected_state.drones,
-            include_restricted=False,
+            include_restricted=True,
         )
         next_moves = self.select_feasibility_moves(
             projected_state.drones,
